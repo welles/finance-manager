@@ -1,0 +1,51 @@
+html, body {
+  margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fm-page {
+  padding-top: 16px;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+.fm-appbar {
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Reconnect banner instead of Blazor's full-screen overlay */
+.fm-reconnect {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 2000;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #323232;
+  color: #fff;
+  font-family: Roboto, sans-serif;
+  font-size: 14px;
+}
+
+.fm-reconnect button {
+  border: 0;
+  background: none;
+  color: #80cbc4;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fm-reconnect > * { display: none; }
+.fm-reconnect.components-reconnect-show,
+.fm-reconnect.components-reconnect-retrying,
+.fm-reconnect.components-reconnect-failed,
+.fm-reconnect.components-reconnect-rejected { display: flex; }
+.fm-reconnect.components-reconnect-show .fm-reconnect-retrying,
+.fm-reconnect.components-reconnect-retrying .fm-reconnect-retrying { display: inline; }
+.fm-reconnect.components-reconnect-failed .fm-reconnect-failed,
+.fm-reconnect.components-reconnect-rejected .fm-reconnect-failed { display: inline; }

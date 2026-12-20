@@ -1,0 +1,56 @@
+@inherits LayoutComponentBase
+
+<MudThemeProvider @ref="_themeProvider" Theme="AppTheme.Theme" @bind-IsDarkMode="_dark" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="0" Dense="true" Class="fm-appbar">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start"
+                       OnClick="() => _drawerOpen = !_drawerOpen" aria-label="Menü" Class="d-md-none" />
+        <MudText Typo="Typo.h6">Finanzen</MudText>
+    </MudAppBar>
+    <MudDrawer @bind-Open="_drawerOpen" Variant="DrawerVariant.Responsive" Breakpoint="Breakpoint.Md"
+               ClipMode="DrawerClipMode.Always" Elevation="0">
+        <MudNavMenu Class="pt-2">
+            @foreach (var item in NavItems)
+            {
+                <MudNavLink Href="@item.Href" Icon="@item.Icon"
+                            Match="@(item.Href == "" ? NavLinkMatch.All : NavLinkMatch.Prefix)">@item.Title</MudNavLink>
+            }
+        </MudNavMenu>
+    </MudDrawer>
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.Large" Class="fm-page">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private sealed record NavItem(string Href, string Title, string Icon);
+
+    private static readonly NavItem[] NavItems =
+    [
+        new("", "Übersicht", Icons.Material.Outlined.Dashboard),
+        new("transactions", "Buchungen", Icons.Material.Outlined.ReceiptLong),
+        new("settings", "Einstellungen", Icons.Material.Outlined.Settings),
+    ];
+
+    private MudThemeProvider? _themeProvider;
+    private bool _dark;
+    private bool _drawerOpen = true;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _themeProvider is null) return;
+        _dark = await _themeProvider.GetSystemDarkModeAsync();
+        await _themeProvider.WatchSystemDarkModeAsync(dark =>
+        {
+            _dark = dark;
+            return InvokeAsync(StateHasChanged);
+        });
+        StateHasChanged();
+    }
+}

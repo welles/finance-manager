@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <base href="/" />
+    <title>Finanzen</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link href="@Assets["_content/MudBlazor/MudBlazor.min.css"]" rel="stylesheet" />
+    <link href="@Assets["app.css"]" rel="stylesheet" />
+    <ImportMap />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    @* Replaces Blazor's default reconnect overlay; blazor.web.js sets the components-reconnect-* classes. *@
+    <div id="components-reconnect-modal" class="fm-reconnect" role="status" aria-live="polite">
+        <span class="fm-reconnect-retrying">Verbinde neu …</span>
+        <span class="fm-reconnect-failed">Getrennt</span>
+        <button type="button" class="fm-reconnect-failed" onclick="location.reload()">Neu laden</button>
+    </div>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
+</body>
+</html>

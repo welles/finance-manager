@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FinanceManager.Web/FinanceManager.Web.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <PackageVersion Include="MudBlazor" Version="9.16.0" />
+  </ItemGroup>
+</Project>
