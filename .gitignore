@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+.idea/
+TestResults/
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+keys-dev/
+
+# Nix
+result
+.direnv/
