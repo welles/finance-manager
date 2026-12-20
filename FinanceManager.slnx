@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/FinanceManager.Web/FinanceManager.Web.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FinanceManager.Tests/FinanceManager.Tests.csproj" />
+  </Folder>
 </Solution>

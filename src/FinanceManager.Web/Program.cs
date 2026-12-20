@@ -1,5 +1,6 @@
 using FinanceManager.Web;
 using FinanceManager.Web.Components;
+using FinanceManager.Web.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using MudBlazor.Services;
@@ -10,6 +11,7 @@ if (args.Contains("--healthcheck")) return await Healthcheck.RunAsync();
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>
 {
@@ -31,9 +33,11 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 
 var app = builder.Build();
 
+app.ValidateCloudflareAccess();
 app.UseForwardedHeaders();
 app.UseRequestLocalization("de-DE");
 app.MapGet("/healthz", () => Results.Ok("ok"));
+app.UseMiddleware<CloudflareAccessMiddleware>();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseRouting();
 app.UseAntiforgery();

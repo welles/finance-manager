@@ -8,7 +8,8 @@
       "applicationUrl": "http://localhost:5180",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "FinanceManager__DataProtectionKeysPath": "keys-dev"
+        "FinanceManager__DataProtectionKeysPath": "keys-dev",
+        "CloudflareAccess__Enabled": "false"
       }
     }
   }
