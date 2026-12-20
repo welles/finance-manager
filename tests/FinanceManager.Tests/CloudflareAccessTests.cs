@@ -56,3 +56,51 @@ public sealed class CloudflareAccessTests
         return server.CreateClient().SendAsync(request);
     }
 }
+
+public sealed class CloudflareKeyRotationTests
+{
+    [Fact]
+    public async Task Token_with_a_new_kid_passes_after_refreshing_the_keys()
+    {
+        var rotated = KeyProviderTests.Key("rotated");
+        var provider = new RotatingKeyProvider(TestServer.SigningKey, rotated);
+        await using var server = new TestServer(cloudflareAccess: true, keyProvider: provider);
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add(CloudflareAccessMiddleware.Header, TestServer.CreateJwt(key: rotated));
+        var response = await server.CreateClient().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(provider.Refreshed);
+    }
+
+    [Fact]
+    public async Task Missing_signing_keys_answer_service_unavailable()
+    {
+        await using var server = new TestServer(cloudflareAccess: true, keyProvider: new UnavailableKeyProvider());
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add(CloudflareAccessMiddleware.Header, TestServer.CreateJwt());
+        var response = await server.CreateClient().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    /// <summary>Knows the new key only after a forced refresh, like the cache right after Cloudflare rotated its keys.</summary>
+    private sealed class RotatingKeyProvider(SecurityKey old, SecurityKey rotated) : ICloudflareKeyProvider
+    {
+        public bool Refreshed { get; private set; }
+
+        public Task<IReadOnlyList<SecurityKey>> GetKeysAsync(bool forceRefresh, CancellationToken ct)
+        {
+            Refreshed |= forceRefresh;
+            return Task.FromResult<IReadOnlyList<SecurityKey>>(Refreshed ? [old, rotated] : [old]);
+        }
+    }
+
+    private sealed class UnavailableKeyProvider : ICloudflareKeyProvider
+    {
+        public Task<IReadOnlyList<SecurityKey>> GetKeysAsync(bool forceRefresh, CancellationToken ct) =>
+            throw new CloudflareKeysUnavailableException("test");
+    }
+}

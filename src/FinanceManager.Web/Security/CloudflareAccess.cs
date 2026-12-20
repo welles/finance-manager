@@ -26,35 +26,68 @@ public interface ICloudflareKeyProvider
     Task<IReadOnlyList<SecurityKey>> GetKeysAsync(bool forceRefresh, CancellationToken ct);
 }
 
-/// <summary>Fetches and caches the JWKS from <c>https://&lt;team&gt;/cdn-cgi/access/certs</c> (keys rotate, so refresh on unknown kid).</summary>
-public sealed class CloudflareKeyProvider(HttpClient http, IOptions<CloudflareAccessOptions> options, TimeProvider time) : ICloudflareKeyProvider
+/// <summary>Neither cached nor freshly fetched signing keys are available: requests cannot be checked (503).</summary>
+public sealed class CloudflareKeysUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>
+/// Fetches and caches the JWKS from <c>https://&lt;team&gt;/cdn-cgi/access/certs</c> (keys rotate, so refresh on unknown kid).
+/// A failed fetch keeps the cached keys, and fetches are attempted at most once per <see cref="MinRefreshInterval"/>.
+/// </summary>
+public sealed class CloudflareKeyProvider(
+    HttpClient http, IOptions<CloudflareAccessOptions> options, TimeProvider time, ILogger<CloudflareKeyProvider> log)
+    : ICloudflareKeyProvider
 {
-    private static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
-    private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
     private readonly SemaphoreSlim _lock = new(1, 1);
     private IReadOnlyList<SecurityKey> _keys = [];
     private DateTimeOffset _fetchedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _attemptedAt = DateTimeOffset.MinValue;
+    private Exception? _lastError;
 
     public async Task<IReadOnlyList<SecurityKey>> GetKeysAsync(bool forceRefresh, CancellationToken ct)
     {
-        var age = time.GetUtcNow() - _fetchedAt;
-        if (_keys.Count > 0 && age < CacheFor && !(forceRefresh && age > MinRefreshInterval)) return _keys;
+        if (!ShouldFetch(forceRefresh)) return KeysOrThrow();
 
         await _lock.WaitAsync(ct);
         try
         {
-            age = time.GetUtcNow() - _fetchedAt;
-            if (_keys.Count > 0 && age < CacheFor && !(forceRefresh && age > MinRefreshInterval)) return _keys;
-            var json = await http.GetStringAsync(options.Value.CertsUrl, ct);
-            _keys = new JsonWebKeySet(json).GetSigningKeys().ToList();
-            _fetchedAt = time.GetUtcNow();
-            return _keys;
+            if (!ShouldFetch(forceRefresh)) return KeysOrThrow();
+            _attemptedAt = time.GetUtcNow();
+            try
+            {
+                var json = await http.GetStringAsync(options.Value.CertsUrl, ct);
+                var keys = new JsonWebKeySet(json).GetSigningKeys().ToList();
+                if (keys.Count == 0) throw new InvalidOperationException("The JWKS contains no signing keys.");
+                _keys = keys;
+                _fetchedAt = _attemptedAt;
+                _lastError = null;
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested
+                && e is HttpRequestException or TaskCanceledException or ArgumentException or InvalidOperationException)
+            {
+                _lastError = e;
+                log.LogWarning(e, "Fetching the Cloudflare Access signing keys failed; {Fallback}",
+                    _keys.Count > 0 ? "keeping the cached keys" : "no keys available");
+            }
+            return KeysOrThrow();
         }
         finally
         {
             _lock.Release();
         }
     }
+
+    private bool ShouldFetch(bool forceRefresh)
+    {
+        var now = time.GetUtcNow();
+        var age = now - _fetchedAt;
+        var stale = _keys.Count == 0 || age >= CacheFor || (forceRefresh && age > MinRefreshInterval);
+        return stale && now - _attemptedAt >= MinRefreshInterval;
+    }
+
+    private IReadOnlyList<SecurityKey> KeysOrThrow() =>
+        _keys.Count > 0 ? _keys : throw new CloudflareKeysUnavailableException("No Cloudflare Access signing keys available.", _lastError);
 }
 
 /// <summary>
@@ -79,7 +112,17 @@ public sealed class CloudflareAccessMiddleware(
         }
 
         var token = http.Request.Headers[Header].ToString();
-        var result = string.IsNullOrEmpty(token) ? null : await ValidateAsync(token, http.RequestAborted);
+        TokenValidationResult? result;
+        try
+        {
+            result = string.IsNullOrEmpty(token) ? null : await ValidateAsync(token, http.RequestAborted);
+        }
+        catch (CloudflareKeysUnavailableException)
+        {
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await http.Response.WriteAsync("Service Unavailable");
+            return;
+        }
         if (result is not { IsValid: true })
         {
             http.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -121,7 +164,8 @@ public static class CloudflareAccessExtensions
         services.AddSingleton<ICloudflareKeyProvider>(sp => new CloudflareKeyProvider(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(CloudflareKeyProvider)),
             sp.GetRequiredService<IOptions<CloudflareAccessOptions>>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<CloudflareKeyProvider>>()));
         return services;
     }
 

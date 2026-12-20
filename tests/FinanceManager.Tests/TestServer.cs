@@ -10,7 +10,8 @@ using Microsoft.IdentityModel.Tokens;
 namespace FinanceManager.Tests;
 
 /// <summary>The real server over HTTP, with Cloudflare Access checked against a local signing key.</summary>
-public sealed class TestServer(bool cloudflareAccess = false) : WebApplicationFactory<Program>
+public sealed class TestServer(bool cloudflareAccess = false, ICloudflareKeyProvider? keyProvider = null)
+    : WebApplicationFactory<Program>
 {
     public const string TeamDomain = "fm-test.cloudflareaccess.com";
     public const string Audience = "test-aud-tag";
@@ -27,7 +28,7 @@ public sealed class TestServer(bool cloudflareAccess = false) : WebApplicationFa
         builder.UseSetting("CloudflareAccess:Audience", Audience);
         builder.UseSetting("FinanceManager:DataProtectionKeysPath", _keysPath);
         builder.ConfigureServices(s =>
-            s.Replace(ServiceDescriptor.Singleton<ICloudflareKeyProvider>(new StaticKeyProvider(SigningKey))));
+            s.Replace(ServiceDescriptor.Singleton(keyProvider ?? new StaticKeyProvider(SigningKey))));
     }
 
     public static string CreateJwt(
