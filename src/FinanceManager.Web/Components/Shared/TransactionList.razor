@@ -16,8 +16,8 @@ else
             @foreach (var t in group)
             {
                 <MudListItem T="string">
-                    <div class="fm-transaction fm-clickable" role="button" tabindex="0" @onclick="() => Edit(t)"
-                         title="Kategorie ändern">
+                    <div class="@(Editable(t) ? "fm-transaction fm-clickable" : "fm-transaction")" @attributes="ButtonAttributes(t)"
+                         @onclick="() => Edit(t)" @onkeydown="e => KeyDown(e, t)">
                         <div class="fm-transaction-text">
                             @if (t.TransferAccount is { } other)
                             {
@@ -67,10 +67,24 @@ else
         _ => "Ohne Kategorie",
     };
 
+    // Pending bookings are replaced by their booking at the next sync (nothing to keep a category on yet); transfers
+    // have none.
+    private static bool Editable(Transaction t) => t.Status == TransactionStatus.Booked && t.TransferAccountId is null;
+
+    private static readonly Dictionary<string, object> NoAttributes = [];
+
+    private static Dictionary<string, object> ButtonAttributes(Transaction t) => Editable(t)
+        ? new() { ["role"] = "button", ["tabindex"] = "0", ["title"] = "Kategorie ändern" }
+        : NoAttributes;
+
+    private async Task KeyDown(KeyboardEventArgs e, Transaction t)
+    {
+        if (e.Key is "Enter" or " ") await Edit(t);
+    }
+
     private async Task Edit(Transaction t)
     {
-        // Pending bookings are replaced by their booking at the next sync: nothing to keep a category on yet.
-        if (t.Status == TransactionStatus.Pending || t.TransferAccountId is not null) return;
+        if (!Editable(t)) return;
         await Dialogs.ShowAsync<CategoryDialog>("Kategorie",
             new DialogParameters<CategoryDialog> { { x => x.Transaction, t } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });

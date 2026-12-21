@@ -157,18 +157,30 @@
             yesText: "Löschen", cancelText: "Abbrechen");
         if (confirmed != true) return;
         _busy = true;
-        await Categories.DeleteCategoryAsync(category.Id);
-        await LoadAsync();
-        _busy = false;
-        Snackbar.Add($"„{category.Name}“ gelöscht; ihre Buchungen werden neu zugeordnet", Severity.Success);
+        try
+        {
+            await Categories.DeleteCategoryAsync(category.Id);
+            Snackbar.Add($"„{category.Name}“ gelöscht; ihre Buchungen werden neu zugeordnet", Severity.Success);
+        }
+        finally
+        {
+            await LoadAsync();
+            _busy = false;
+        }
     }
 
     private async Task DeleteRule(CategoryRule rule)
     {
         _busy = true;
-        await Categories.DeleteRuleAsync(rule.Id);
-        await LoadAsync();
-        _busy = false;
+        try
+        {
+            await Categories.DeleteRuleAsync(rule.Id);
+        }
+        finally
+        {
+            await LoadAsync();
+            _busy = false;
+        }
     }
 
     private async Task Run()

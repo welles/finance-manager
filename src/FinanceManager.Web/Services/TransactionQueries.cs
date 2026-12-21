@@ -55,7 +55,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         var query = Latest(db);
         if (accountId is { } id) query = query.Where(t => t.AccountId == id);
         if (categoryId == WithoutCategory) query = query.Where(t => t.CategoryId == null && t.TransferAccountId == null);
-        else if (categoryId is { } category) query = query.Where(t => t.CategoryId == category);
+        else if (categoryId is { } category) query = query.Where(t => t.CategoryId == category && t.TransferAccountId == null);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();

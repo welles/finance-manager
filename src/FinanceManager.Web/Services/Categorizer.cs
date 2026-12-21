@@ -37,16 +37,18 @@ public sealed class Categorizer(
             if (classifier.IsConfigured)
             {
                 var all = await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ToListAsync(ct);
-                var byName = all.ToDictionary(c => c.Name, c => c.Id);
                 var infos = all.Select(c => new CategoryInfo(c.Name, c.Description)).ToList();
-                var open = await Open(db).OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun).ToListAsync(ct);
+                // Read only: a request takes seconds, and the user may choose a category for one of these meanwhile.
+                var open = await Open(db).AsNoTracking().OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
+                    .Select(t => new ClassificationItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName, t.RemittanceInformation, t.BankTransactionCode))
+                    .ToListAsync(ct);
                 foreach (var batch in open.Chunk(Math.Max(1, options.Value.BatchSize)))
                 {
                     if (infos.Count == 0) break;
                     IReadOnlyDictionary<int, string> answers;
                     try
                     {
-                        answers = await classifier.ClassifyAsync(infos, batch.Select(Item).ToList(), ct);
+                        answers = await classifier.ClassifyAsync(infos, batch, ct);
                     }
                     catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
                     {
@@ -55,23 +57,28 @@ public sealed class Categorizer(
                         error = e.Message;
                         break;
                     }
-                    foreach (var t in batch)
+                    // Categories as they are now: one may have been renamed or deleted during the request.
+                    var byName = await db.Categories.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, ct);
+                    foreach (var (id, name) in answers)
                     {
-                        if (!answers.TryGetValue(t.Id, out var name)) continue;
+                        // Written only where the booking is still open: not chosen by the user, no transfer meanwhile.
+                        var still = db.Transactions.Where(t => t.Id == id && t.CategorySource == CategorySource.None && t.TransferAccountId == null);
                         if (name == ICategoryClassifier.Unclear)
+                            unclear += await still.ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.Unclear), ct);
+                        else if (byName.TryGetValue(name, out var category))
                         {
-                            t.CategorySource = CategorySource.Unclear;
-                            unclear++;
+                            try
+                            {
+                                byClaude += await still.ExecuteUpdateAsync(
+                                    s => s.SetProperty(t => t.CategoryId, category).SetProperty(t => t.CategorySource, CategorySource.Ai), ct);
+                            }
+                            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19)
+                            {
+                                // The category was deleted this very moment: the booking stays open.
+                            }
                         }
-                        else if (byName.TryGetValue(name, out var id))
-                        {
-                            t.CategoryId = id;
-                            t.CategorySource = CategorySource.Ai;
-                            byClaude++;
-                        }
-                        // A name that does not exist (renamed meanwhile): asked again next run.
+                        // A name that no longer exists: asked again next run.
                     }
-                    await db.SaveChangesAsync(ct);
                 }
             }
             var left = await Open(db).CountAsync(ct);
@@ -90,7 +97,4 @@ public sealed class Categorizer(
 
     private static IQueryable<Transaction> Open(AppDbContext db) =>
         db.Transactions.Where(t => t.CategorySource == CategorySource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked);
-
-    private static ClassificationItem Item(Transaction t) =>
-        new(t.Id, t.Amount, t.CounterpartyName, t.RemittanceInformation, t.BankTransactionCode);
 }

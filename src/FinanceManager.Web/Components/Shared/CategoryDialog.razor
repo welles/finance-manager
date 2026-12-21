@@ -17,7 +17,7 @@
                 }
             </MudStack>
             <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
-                <MudSelectItem T="int?" Value="null">Keine</MudSelectItem>
+                <MudSelectItem T="int?" Value="null">Keine (nicht automatisch zuordnen)</MudSelectItem>
                 @foreach (var category in _categories)
                 {
                     <MudSelectItem T="int?" Value="category.Id">@category.Name</MudSelectItem>
@@ -65,8 +65,20 @@
     private async Task Save()
     {
         _busy = true;
-        await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
-        Snackbar.Add(_remember && _categoryId is not null ? "Gespeichert und für künftige Buchungen gemerkt" : "Gespeichert", Severity.Success);
-        Dialog.Close(DialogResult.Ok(_categoryId));
+        try
+        {
+            await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
+            Snackbar.Add(_remember && _categoryId is not null ? "Gespeichert und für künftige Buchungen gemerkt" : "Gespeichert", Severity.Success);
+            Dialog.Close(DialogResult.Ok(_categoryId));
+        }
+        // The booking was replaced by a sync, or the category deleted in another tab meanwhile.
+        catch (Exception e) when (e is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            Snackbar.Add("Speichern fehlgeschlagen: Buchung oder Kategorie gibt es nicht mehr. Bitte neu laden.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 }

@@ -34,8 +34,8 @@ public sealed record RecurringPayment(
     public bool Increased => PreviousAmount is { } previous && LastAmount > previous;
 }
 
-/// <summary>Finds recurring payments in the outgoing bookings of the last 15 months: at least three payments to the same
-/// counterparty at steady intervals and similar amounts, the last one not overdue. No AI involved.</summary>
+/// <summary>Finds recurring payments in the outgoing bookings of the last three years: at least three payments (two if
+/// yearly) to the same counterparty at steady intervals and similar amounts, the last one not overdue. No AI involved.</summary>
 public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
 {
     private static readonly (Interval Interval, int Days, int Tolerance)[] Intervals =
@@ -48,7 +48,8 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var since = today.AddMonths(-15);
+        // Three yearly payments reach back up to three years while the fourth is not yet due; a little more for late ones.
+        var since = today.AddDays(-(3 * 365 + 45));
         var debits = await db.Transactions.AsNoTracking().Include(t => t.Category)
             .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= since)
             .ToListAsync(ct);
@@ -83,11 +84,13 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
 
     private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today)
     {
-        if (stream.Count < 3) return null;
+        if (stream.Count < 2) return null;
         var gaps = stream.Zip(stream.Skip(1), (a, b) => b.BookingDate.DayNumber - a.BookingDate.DayNumber).Order().ToList();
         var median = gaps[gaps.Count / 2];
         var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance);
         if (match.Days == 0) return null;
+        // Three payments, but two for yearly ones: the bank gives two years of history at first.
+        if (stream.Count < (match.Interval == Interval.Yearly ? 2 : 3)) return null;
         // Most gaps must fit, a missed or doubled month aside.
         if (gaps.Count(g => Math.Abs(g - match.Days) <= match.Tolerance) * 4 < gaps.Count * 3) return null;
 
