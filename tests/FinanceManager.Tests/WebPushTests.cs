@@ -174,6 +174,77 @@ public sealed class NotificationServiceTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Failed_push_is_sent_again_by_the_reminder_check()
+    {
+        await Subscribe(_browser);
+        _push.Status[_browser.Endpoint] = HttpStatusCode.ServiceUnavailable;
+        await Service.NotifyAsync("k", "Kontozugriff abgelaufen", "Bitte neu verbinden", "/settings");
+        await using (var db = _server.Db()) Assert.True((await db.Notifications.SingleAsync()).PushPending);
+
+        _push.Status.Remove(_browser.Endpoint);
+        _server.Time.Advance(TimeSpan.FromHours(6));
+        await _server.Get<ReminderService>().CheckAsync();
+        await _server.Get<ReminderService>().CheckAsync();
+
+        Assert.Equal(2, _push.Requests.Count);
+        Assert.Equal("Kontozugriff abgelaufen", _browser.Decrypt(_push.Requests[1].Body).GetProperty("title").GetString());
+        await using (var db = _server.Db()) Assert.False((await db.Notifications.SingleAsync()).PushPending);
+    }
+
+    [Fact]
+    public async Task Failed_push_is_given_up_after_the_time_to_live()
+    {
+        await Subscribe(_browser);
+        _push.Status[_browser.Endpoint] = HttpStatusCode.ServiceUnavailable;
+        await Service.NotifyAsync(null, "A", "a", null);
+
+        _server.Time.Advance(WebPushClient.TimeToLive + TimeSpan.FromMinutes(1));
+        await Service.RetryPendingAsync();
+
+        Assert.Single(_push.Requests);
+        await using var db = _server.Db();
+        Assert.False((await db.Notifications.SingleAsync()).PushPending);
+    }
+
+    [Fact]
+    public async Task Without_devices_nothing_is_pending()
+    {
+        await Service.NotifyAsync(null, "A", "a", null);
+        await using var db = _server.Db();
+        Assert.False((await db.Notifications.SingleAsync()).PushPending);
+    }
+
+    [Fact]
+    public async Task Visits_refresh_known_devices_only()
+    {
+        Assert.Null(await Service.RefreshAsync(_browser.Endpoint, _browser.P256dh, _browser.Auth, null, Origin));
+        Assert.Empty(await Service.GetSubscriptionsAsync());
+
+        var id = await Subscribe(_browser);
+        _server.Time.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(id, await Service.RefreshAsync(_browser.Endpoint, _browser.P256dh, _browser.Auth, null, Origin));
+        Assert.Equal(_server.Time.GetUtcNow(), Assert.Single(await Service.GetSubscriptionsAsync()).LastSeenAt);
+
+        // Removed in the settings: the next visit of that device does not bring it back.
+        await Service.RemoveSubscriptionAsync(id);
+        Assert.Null(await Service.RefreshAsync(_browser.Endpoint, _browser.P256dh, _browser.Auth, null, Origin));
+        Assert.Empty(await Service.GetSubscriptionsAsync());
+    }
+
+    [Fact]
+    public void Payload_shortens_title_too_and_keeps_emoji_whole()
+    {
+        var message = new NotificationService.PushMessage(string.Concat(Enumerable.Repeat("😀", 3000)), "", "/", null);
+        var json = System.Text.Json.JsonDocument.Parse(NotificationService.Payload(message)).RootElement;
+        var title = json.GetProperty("title").GetString()!;
+        Assert.EndsWith("…", title);
+        Assert.Equal(0, (title.Length - 1) % 2); // whole surrogate pairs only
+        Assert.True(char.IsSurrogatePair(title, title.Length - 3));
+
+        Assert.Throws<ArgumentException>(() => NotificationService.Payload(new NotificationService.PushMessage("T", "B", "/" + new string('x', 5000), null)));
+    }
+
+    [Fact]
     public async Task Long_texts_are_shortened_to_fit()
     {
         await Subscribe(_browser);

@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace FinanceManager.Web.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261221171145_PushNotifications")]
+    [Migration("20261221171734_PushNotifications")]
     partial class PushNotifications
     {
         /// <inheritdoc />
@@ -146,6 +146,9 @@ namespace FinanceManager.Web.Data.Migrations
 
                     b.Property<string>("Key")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PushPending")
+                        .HasColumnType("INTEGER");
 
                     b.Property<long?>("ReadAt")
                         .HasColumnType("INTEGER");

@@ -106,8 +106,8 @@
         if (!firstRender) return;
         try
         {
-            _state = await PushInterop.GetStateAsync(JS);
-            await PushInterop.RegisterAsync(Notifications, _state, PushInterop.Origin(Navigation));
+            _state = await PushInterop.GetStateAsync(JS, await Notifications.GetPublicKeyAsync());
+            await PushInterop.RefreshAsync(Notifications, _state, PushInterop.Origin(Navigation));
         }
         catch (JSException e)
         {

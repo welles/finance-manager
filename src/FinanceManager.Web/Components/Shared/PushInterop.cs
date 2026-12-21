@@ -13,7 +13,9 @@ public sealed record BrowserSubscriptionKeys(string P256dh, string Auth);
 /// <summary>Calls into app.js and registers the browser's subscription with the server.</summary>
 public static class PushInterop
 {
-    public static ValueTask<BrowserPushState> GetStateAsync(IJSRuntime js) => js.InvokeAsync<BrowserPushState>("fmPush.state");
+    /// <summary>A subscription made for another server key (e.g. before the database was new) counts as none.</summary>
+    public static ValueTask<BrowserPushState> GetStateAsync(IJSRuntime js, string publicKey) =>
+        js.InvokeAsync<BrowserPushState>("fmPush.state", publicKey);
 
     public static ValueTask<BrowserPushState> SubscribeAsync(IJSRuntime js, string publicKey) =>
         js.InvokeAsync<BrowserPushState>("fmPush.subscribe", publicKey);
@@ -25,6 +27,13 @@ public static class PushInterop
     {
         if (state.Subscription is not { } s) return null;
         return await notifications.SubscribeAsync(s.Endpoint, s.Keys.P256dh, s.Keys.Auth, state.UserAgent, origin);
+    }
+
+    /// <summary>Refreshes the browser's subscription if the server knows it.</summary>
+    public static async Task<int?> RefreshAsync(NotificationService notifications, BrowserPushState state, string origin)
+    {
+        if (state.Subscription is not { } s) return null;
+        return await notifications.RefreshAsync(s.Endpoint, s.Keys.P256dh, s.Keys.Auth, state.UserAgent, origin);
     }
 
     public static string Origin(Microsoft.AspNetCore.Components.NavigationManager navigation) =>

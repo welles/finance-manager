@@ -22,10 +22,13 @@ window.fmPush = (() => {
   }
 
   return {
-    async state() {
+    // A subscription for another server key (made before the database was new) cannot receive anything: none.
+    async state(publicKey) {
       if (!supported()) return { supported: false, standalone: standalone(), permission: null, userAgent: navigator.userAgent, subscription: null };
       const subscription = await (await registration()).pushManager.getSubscription();
-      return describe(Notification.permission === "granted" ? subscription : null, Notification.permission);
+      const key = subscription?.options?.applicationServerKey;
+      const usable = Notification.permission === "granted" && !(key && toBase64Url(key) !== publicKey);
+      return describe(usable ? subscription : null, Notification.permission);
     },
 
     async subscribe(publicKey) {

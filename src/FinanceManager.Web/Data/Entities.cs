@@ -145,6 +145,9 @@ public sealed class Notification
 
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ReadAt { get; set; }
+
+    /// <summary>Not yet delivered to any device because the push failed; sent again by the reminder check.</summary>
+    public bool PushPending { get; set; }
 }
 
 /// <summary>Values the app generates and keeps itself, such as its VAPID key.</summary>

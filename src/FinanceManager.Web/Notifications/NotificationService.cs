@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using FinanceManager.Web.Data;
@@ -25,16 +26,45 @@ public sealed class NotificationService(
     /// exists already. Returns whether it was new.</summary>
     public async Task<bool> NotifyAsync(string? key, string title, string body, string? url, CancellationToken ct = default)
     {
+        var notification = new Notification
+        {
+            Key = key, Title = title, Body = body, Url = url, CreatedAt = time.GetUtcNow(), PushPending = true,
+        };
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             if (key is not null && await db.Notifications.AnyAsync(n => n.Key == key, ct)) return false;
-            db.Notifications.Add(new Notification { Key = key, Title = title, Body = body, Url = url, CreatedAt = time.GetUtcNow() });
+            db.Notifications.Add(notification);
             await db.SaveChangesAsync(ct);
         }
         log.LogInformation("Notification {Key}: {Title}", key, title);
         Changed?.Invoke();
-        await PushAsync(new PushMessage(title, body, url ?? "/", key), null, ct);
+        await DeliverAsync(notification, ct);
         return true;
+    }
+
+    /// <summary>Pushes again what failed to reach any device (push service or network down), for as long as the
+    /// push service would have kept it.</summary>
+    public async Task RetryPendingAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var pending = await db.Notifications.Where(n => n.PushPending).OrderBy(n => n.CreatedAt).ToListAsync(ct);
+        var giveUp = time.GetUtcNow() - WebPushClient.TimeToLive;
+        foreach (var notification in pending)
+        {
+            if (notification.CreatedAt < giveUp) notification.PushPending = false;
+            else await DeliverAsync(notification, ct);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Pending until one device got it, or there is no device that could still get it.</summary>
+    private async Task DeliverAsync(Notification notification, CancellationToken ct)
+    {
+        var results = await PushAsync(new PushMessage(notification.Title, notification.Body, notification.Url ?? "/", notification.Key), null, ct);
+        notification.PushPending = results.Count > 0 && results.All(r => r.Outcome != PushOutcome.Delivered) && results.Any(r => r.Outcome == PushOutcome.Failed);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.Notifications.Where(n => n.Id == notification.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.PushPending, notification.PushPending), ct);
     }
 
     /// <summary>A message to one browser only, without keeping it.</summary>
@@ -70,7 +100,17 @@ public sealed class NotificationService(
         return subscription.Id;
     }
 
-    public async Task UnsubscribeAsync(string endpoint, CancellationToken ct = default)
+    /// <summary>Updates a browser the server knows already (keys, last visit); null for an unknown one. Visits only
+    /// refresh: a device removed in the settings stays removed until it is enabled there again.</summary>
+    public async Task<int?> RefreshAsync(string endpoint, string p256dh, string auth, string? userAgent, string origin, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (!await db.PushSubscriptions.AnyAsync(s => s.Endpoint == endpoint, ct)) return null;
+        return await SubscribeAsync(endpoint, p256dh, auth, userAgent, origin, ct);
+    }
+
+    public async Task UnsubscribeAsync(
+string endpoint, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.PushSubscriptions.Where(s => s.Endpoint == endpoint).ExecuteDeleteAsync(ct);
@@ -108,7 +148,7 @@ public sealed class NotificationService(
         if (changed > 0) Changed?.Invoke();
     }
 
-    private sealed record PushMessage(string Title, string Body, string Url, string? Tag);
+    internal sealed record PushMessage(string Title, string Body, string Url, string? Tag);
 
     private async Task<List<PushResult>> PushAsync(PushMessage message, int? onlyId, CancellationToken ct)
     {
@@ -153,15 +193,25 @@ public sealed class NotificationService(
     }
 
     /// <summary>The JSON the service worker shows; long texts are shortened to fit into one push message.</summary>
-    private static byte[] Payload(PushMessage message)
+    internal static byte[] Payload(PushMessage message)
     {
-        var body = message.Body;
         while (true)
         {
-            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message with { Body = body }, JsonSerializerOptions.Web));
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, JsonSerializerOptions.Web));
             if (bytes.Length <= WebPushCrypto.MaxPlaintext) return bytes;
-            body = body[..(body.Length * 3 / 4)] + "…";
+            if (message.Body.Length > 1) message = message with { Body = Shorten(message.Body) };
+            else if (message.Title.Length > 1) message = message with { Title = Shorten(message.Title) };
+            else throw new ArgumentException("Push message too long even without its texts.", nameof(message));
         }
+    }
+
+    /// <summary>Three quarters of the text, cut between characters (not inside an emoji), with an ellipsis.</summary>
+    private static string Shorten(string text)
+    {
+        var elements = StringInfo.ParseCombiningCharacters(text);
+        // At least two elements less, so that "x…" becomes "…" and the shortening always ends.
+        var keep = Math.Min(elements.Length * 3 / 4, elements.Length - 2);
+        return (keep > 0 ? text[..elements[keep]] : "").TrimEnd('…') + "…";
     }
 
     private async Task<VapidKey> GetKeyAsync(CancellationToken ct)

@@ -21,7 +21,7 @@ public sealed class WebPushClient(IHttpClientFactory httpFactory)
     public const string Name = "WebPush";
 
     /// <summary>How long the push service keeps a message for a phone that is offline.</summary>
-    private static readonly TimeSpan TimeToLive = TimeSpan.FromDays(2);
+    internal static readonly TimeSpan TimeToLive = TimeSpan.FromDays(2);
 
     public async Task<PushResult> SendAsync(Uri endpoint, byte[] body, string authorization, CancellationToken ct)
     {
