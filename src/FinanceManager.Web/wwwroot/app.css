@@ -135,19 +135,21 @@ html, body {
 
 /* Crosshair: one hit column per day; the hovered one shows the hairline and the dot (ring in the surface color). */
 .fm-hits { position: absolute; top: 0; bottom: 0; right: 0; left: var(--gutter); display: flex; }
-.fm-hit { flex: 1 1 0; position: relative; outline: none; }
+/* Pointer only: one cell per day is too many tab stops; keyboard readers get the table view. */
+.fm-hit { flex: 1 1 0; position: relative; }
 /* Point i sits at i/(n-1): the first and last cell are half as wide, their marks at their outer edge. */
 .fm-hit:first-child, .fm-hit:last-child { flex-grow: 0.5; }
 .fm-hit:first-child::after, .fm-hit:first-child::before { left: 0 !important; }
 .fm-hit:last-child::after, .fm-hit:last-child::before { left: 100% !important; }
-.fm-hit:hover::after, .fm-hit:focus-visible::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--ink-muted); }
-.fm-hit:hover::before, .fm-hit:focus-visible::before { content: ""; position: absolute; left: 50%; top: var(--y); width: 8px; height: 8px;
+.fm-hit:hover::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--ink-muted); }
+.fm-hit:hover::before { content: ""; position: absolute; left: 50%; top: var(--y); width: 8px; height: 8px;
   transform: translate(-50%, -50%); border-radius: 50%; background: var(--series-1); box-shadow: 0 0 0 2px var(--mud-palette-surface); z-index: 1; }
 
 /* Grouped columns: 2px surface gap between the pair, 4px rounded data end, square at the baseline, at most 24px. */
 .fm-columns { position: absolute; top: 0; bottom: 0; right: 0; left: var(--gutter); display: flex; align-items: flex-end; }
-.fm-col-group { flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; outline: none; }
+.fm-col-group { all: unset; box-sizing: border-box; cursor: pointer; flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; outline: none; }
 .fm-col-group:hover, .fm-col-group:focus-visible { background: color-mix(in srgb, var(--ink-muted) 8%, transparent); }
+.fm-col-group:focus-visible { outline: 2px solid var(--ink-muted); outline-offset: -2px; }
 .fm-col { flex: 0 1 12px; max-width: 12px; border-radius: 4px 4px 0 0; min-height: 0; }
 .fm-col.fm-in { background: var(--series-1); }
 .fm-col.fm-out { background: var(--series-2); }

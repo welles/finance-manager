@@ -26,12 +26,12 @@
             @foreach (var (m, i) in Months.Select((m, i) => (m, i)))
             {
                 var month = m.Month;
-                <div class="@(m.Month == Selected ? "fm-col-group fm-selected" : "fm-col-group")" tabindex="0" role="button"
-                     aria-label="@Tip(m).Replace("\n", ", ").Replace("#1 ", "").Replace("#2 ", "")" data-tip="@Tip(m)"
-                     @onclick="() => OnSelect.InvokeAsync(month)" @onkeydown="e => Key(e, month)">
+                <button type="button" class="@(m.Month == Selected ? "fm-col-group fm-selected" : "fm-col-group")" aria-pressed="@(m.Month == Selected ? "true" : "false")"
+                        aria-label="@Tip(m).Replace("\n", ", ").Replace("#1 ", "").Replace("#2 ", "")" data-tip="@Tip(m)"
+                        @onclick="() => OnSelect.InvokeAsync(month)">
                     <div class="fm-col fm-in" style="height: @ChartMath.Pct(m.Income / hi * 100)"></div>
                     <div class="fm-col fm-out" style="height: @ChartMath.Pct(-m.Expenses / hi * 100)"></div>
-                </div>
+                </button>
             }
         </div>
         @foreach (var (m, i) in Months.Select((m, i) => (m, i)))
@@ -65,9 +65,4 @@
 
     private static string Tip(MonthFigures m) =>
         $"{m.Month.ToString("MMMM yyyy", Format.German)}\n#1 {Format.Money(m.Income)} Einnahmen\n#2 {Format.Money(-m.Expenses)} Ausgaben\nSaldo {Format.SignedMoney(m.Net)}";
-
-    private async Task Key(KeyboardEventArgs e, DateOnly month)
-    {
-        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(month);
-    }
 }

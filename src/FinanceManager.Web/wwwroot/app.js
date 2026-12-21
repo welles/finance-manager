@@ -149,7 +149,10 @@ window.fmPush = (() => {
     if (el) show(el, e.clientX, e.clientY);
     else hide();
   });
-  document.addEventListener("pointerleave", hide);
+  // Leaving the window (pointerleave does not reach document itself), and a click: the chart may re-render with
+  // other data under the pointer.
+  document.documentElement.addEventListener("pointerleave", hide);
+  document.addEventListener("pointerdown", hide);
   document.addEventListener("focusin", (e) => {
     const el = e.target.closest?.("[data-tip]");
     if (!el) return hide();

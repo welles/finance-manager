@@ -64,16 +64,31 @@ public sealed class DashboardTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_past_month_ends_its_history_at_its_last_day()
+    public async Task Choosing_a_month_within_the_window_does_not_shift_the_charts()
     {
         await Seed(giroBalance: 1000_00);
         await Add(_giro, -100_00, "2026-04-10", null);
         await Add(_giro, -100_00, "2026-05-20", null);
 
-        var d = await Queries.GetAsync(new DateOnly(2026, 4, 1));
+        var april = await Queries.GetAsync(new DateOnly(2026, 4, 1));
 
-        Assert.Equal(new DateOnly(2026, 4, 30), d.Balance[^1].Date);
-        Assert.Equal(1300m, d.Balance[^1].Balance);
+        // Still the 12 months up to now (June), with April's figures in the tiles.
+        Assert.Equal((new DateOnly(2025, 7, 1), new DateOnly(2026, 6, 1)), (april.Months[0].Month, april.Months[^1].Month));
+        Assert.Equal((new DateOnly(2026, 4, 1), -100m), (april.Current.Month, april.Current.Expenses));
+        Assert.Equal(new DateOnly(2026, 6, 15), april.Balance[^1].Date);
+        Assert.Equal(1300m, april.Balance.Single(p => p.Date == new DateOnly(2026, 4, 30)).Balance); // 1.200 today, May's 100 before
+    }
+
+    [Fact]
+    public async Task A_month_further_back_moves_the_window_to_end_there()
+    {
+        await Seed(giroBalance: 1000_00);
+        await Add(_giro, -100_00, "2025-03-10", null);
+
+        var march = await Queries.GetAsync(new DateOnly(2025, 3, 1));
+
+        Assert.Equal((new DateOnly(2024, 4, 1), new DateOnly(2025, 3, 1)), (march.Months[0].Month, march.Months[^1].Month));
+        Assert.Equal(new DateOnly(2025, 3, 31), march.Balance[^1].Date);
     }
 
     [Fact]
