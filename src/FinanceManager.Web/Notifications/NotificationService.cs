@@ -129,9 +129,7 @@ public sealed class NotificationService(
         return true;
     }
 
-    public async Task UnsubscribeAsync(
-
-string endpoint, CancellationToken ct = default)
+    public async Task UnsubscribeAsync(string endpoint, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.PushSubscriptions.Where(s => s.Endpoint == endpoint).ExecuteDeleteAsync(ct);

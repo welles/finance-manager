@@ -17,16 +17,23 @@ window.fmPush = (() => {
     return Promise.race([navigator.serviceWorker.ready, timeout]);
   }
 
-  // For the service worker: the subscription it reports as old one when the push service replaces it.
-  async function remember(subscription, publicKey) {
+  // The subscription the server knows, kept for the service worker (its old one when the push service replaces it)
+  // and for the next visit (which reports a replacement the service worker could not).
+  async function remember(endpoint, publicKey) {
     if (!("caches" in window)) return;
     const cache = await caches.open("fm-push");
-    if (subscription) await cache.put("/push/current", new Response(JSON.stringify({ endpoint: subscription.endpoint, key: publicKey })));
+    if (endpoint) await cache.put("/push/current", new Response(JSON.stringify({ endpoint, key: publicKey })));
     else await cache.delete("/push/current");
   }
 
-  function describe(subscription, permission) {
-    return { supported: true, standalone: standalone(), permission, userAgent: navigator.userAgent, subscription: subscription?.toJSON() ?? null };
+  async function remembered() {
+    if (!("caches" in window)) return null;
+    const response = await (await caches.open("fm-push")).match("/push/current");
+    return response ? response.json().catch(() => null) : null;
+  }
+
+  function describe(subscription, permission, previousEndpoint = null) {
+    return { supported: true, standalone: standalone(), permission, userAgent: navigator.userAgent, subscription: subscription?.toJSON() ?? null, previousEndpoint };
   }
 
   return {
@@ -36,8 +43,12 @@ window.fmPush = (() => {
       const subscription = await (await registration()).pushManager.getSubscription();
       const key = subscription?.options?.applicationServerKey;
       const usable = Notification.permission === "granted" && !(key && toBase64Url(key) !== publicKey);
-      if (usable && subscription) await remember(subscription, publicKey);
-      return describe(usable ? subscription : null, Notification.permission);
+      if (!usable || !subscription) return describe(null, Notification.permission);
+      // Replaced by the push service since the server last confirmed it, and the service worker's report did not
+      // get through (e.g. Access session expired): the page reports it.
+      const known = await remembered();
+      const previous = known && known.key === publicKey && known.endpoint !== subscription.endpoint ? known.endpoint : null;
+      return describe(subscription, Notification.permission, previous);
     },
 
     async subscribe(publicKey) {
@@ -52,9 +63,10 @@ window.fmPush = (() => {
         subscription = null;
       }
       subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
-      await remember(subscription, publicKey);
       return describe(subscription, permission);
     },
+
+    remember,
 
     async unsubscribe() {
       if (!supported()) return null;
