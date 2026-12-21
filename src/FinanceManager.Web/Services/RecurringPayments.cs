@@ -107,12 +107,8 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         if (stream.Count < 2) return null;
         var gaps = stream.Zip(stream.Skip(1), (a, b) => b.BookingDate.DayNumber - a.BookingDate.DayNumber).Order().ToList();
         var median = gaps[gaps.Count / 2];
-        var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance);
+        var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance && Fits(i, stream.Count, gaps, minimum));
         if (match.Days == 0) return null;
-        // Three payments, but two for yearly ones: the bank gives two years of history at first.
-        if (stream.Count < (minimum ?? (match.Interval == Interval.Yearly ? 2 : 3))) return null;
-        // Most gaps must fit, a missed or doubled month aside.
-        if (gaps.Count(g => Math.Abs(g - match.Days) <= match.Tolerance) * 4 < gaps.Count * 3) return null;
 
         var last = stream[^1];
         var next = last.BookingDate.AddDays(match.Days);
@@ -121,6 +117,18 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var label = stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
             PriceBefore(stream, match.Days) is { } before ? -before / 100m : null);
+    }
+
+    private static bool Fits((Interval Interval, int Days, int Tolerance) i, int count, List<int> gaps, int? minimum)
+    {
+        // Three payments, but two for yearly ones: the bank gives two years of history at first.
+        if (count < (minimum ?? (i.Interval == Interval.Yearly ? 2 : 3))) return false;
+        var fitting = gaps.Count(g => Math.Abs(g - i.Days) <= i.Tolerance);
+        // Four-weekly only when every gap is 28 days and there are four payments: a monthly payment around February
+        // has 28-day gaps too, but never three in a row. Otherwise the monthly interval is tried.
+        if (i.Interval == Interval.FourWeekly) return count >= 4 && fitting == gaps.Count;
+        // Most gaps must fit, a missed or doubled month aside.
+        return fitting * 4 >= gaps.Count * 3;
     }
 
     /// <summary>The amount before a recent price change: the new amount started within the last two intervals, and

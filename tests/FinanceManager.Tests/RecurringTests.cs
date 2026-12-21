@@ -55,6 +55,12 @@ public sealed class RecurringTests : IAsyncDisposable
         Assert.Contains(found, p => p.Label == "ADAC" && p.Interval == Interval.Yearly && p.NextDate == new DateOnly(2026, 9, 1));
         Assert.DoesNotContain(found, p => p.Label == "Einmalig");
 
+        // A month-end debit around February: 28-day gaps, but monthly; still found after a 34-day gap.
+        var monthEnd = new[] { "2026-01-30", "2026-02-27", "2026-03-27" }.Select(d => T("Strom", -80_00, d)).ToList();
+        Assert.Equal(Interval.Monthly, RecurringPayments.Find(monthEnd, new DateOnly(2026, 4, 10)).Single().Interval);
+        monthEnd.Add(T("Strom", -80_00, "2026-04-30"));
+        Assert.Equal(Interval.Monthly, RecurringPayments.Find(monthEnd, new DateOnly(2026, 5, 10)).Single().Interval);
+
         // A prepaid tariff every 28 days: 13 payments a year.
         var prepaid = RecurringPayments.Find(new[] { "2026-03-02", "2026-03-30", "2026-04-27", "2026-05-25", "2026-06-22" }
             .Take(4).Select(d => T("Prepaid", -10_00, d)), today).Single();

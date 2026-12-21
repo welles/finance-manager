@@ -169,6 +169,10 @@
             await Categories.DeleteCategoryAsync(category.Id);
             Snackbar.Add($"„{category.Name}“ gelöscht; ihre Buchungen werden neu zugeordnet", Severity.Success);
         }
+        catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            Snackbar.Add(Busy, Severity.Error);
+        }
         finally
         {
             await LoadAsync();
@@ -176,12 +180,18 @@
         }
     }
 
+    private const string Busy = "Gerade nicht möglich (die Datenbank ist mit einem Abruf beschäftigt). Bitte gleich noch einmal versuchen.";
+
     private async Task DeleteRule(CategoryRule rule)
     {
         _busy = true;
         try
         {
             await Categories.DeleteRuleAsync(rule.Id);
+        }
+        catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            Snackbar.Add(Busy, Severity.Error);
         }
         finally
         {
