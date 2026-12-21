@@ -1,6 +1,7 @@
 // The app is Blazor Server: without the server there is no data, so the worker only makes the app installable and
 // shows an offline page instead of the browser's error when a navigation fails. Everything else goes to the network.
 const CACHE = "fm-offline-v1";
+const PUSH_CACHE = "fm-push";
 const OFFLINE_ASSETS = ["/offline.html", "/favicon.svg", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
@@ -10,7 +11,8 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      // fm-push holds the current push subscription (see pushsubscriptionchange), not cached files.
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE && key !== PUSH_CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -62,9 +64,31 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// The push service replaced the subscription: subscribe again. The server does not know the new one; the settings
-// offer to enable this device again (which reuses it).
+// The push service replaced the subscription: subscribe again if it did not, and report old and new to the server,
+// which takes the new one over if it knows the old one. Without oldSubscription (Firefox) the subscription the app
+// last saw stands in (fmPush in app.js keeps it in the cache fm-push).
 self.addEventListener("pushsubscriptionchange", (event) => {
-  const options = event.oldSubscription?.options;
-  if (options) event.waitUntil(self.registration.pushManager.subscribe(options));
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(PUSH_CACHE);
+      const saved = await cache.match("/push/current").then((r) => (r ? r.json() : null)).catch(() => null);
+      const oldEndpoint = event.oldSubscription?.endpoint ?? saved?.endpoint;
+      const key = event.oldSubscription?.options?.applicationServerKey ?? (saved ? fromBase64Url(saved.key) : null);
+      if (!oldEndpoint || !key) return;
+      const subscription = event.newSubscription ?? (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+      const response = await fetch("/push/resubscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ oldEndpoint, subscription: subscription.toJSON() }),
+      });
+      if (response.ok && saved) {
+        await cache.put("/push/current", new Response(JSON.stringify({ endpoint: subscription.endpoint, key: saved.key })));
+      }
+    })(),
+  );
 });
+
+function fromBase64Url(text) {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+}

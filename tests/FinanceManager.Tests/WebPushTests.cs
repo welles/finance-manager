@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using FinanceManager.Web.Notifications;
@@ -243,6 +244,68 @@ public sealed class NotificationServiceTests : IAsyncDisposable
 
         Assert.Throws<ArgumentException>(() => NotificationService.Payload(new NotificationService.PushMessage("T", "B", "/" + new string('x', 5000), null)));
     }
+
+    [Fact]
+    public async Task Device_removed_while_sending_does_not_break_the_push()
+    {
+        var id = await Subscribe(_browser);
+        _push.WhileSending = () => Service.RemoveSubscriptionAsync(id);
+
+        Assert.True(await Service.NotifyAsync("k", "A", "a", null));
+
+        Assert.Single(_push.Requests);
+        Assert.Empty(await Service.GetSubscriptionsAsync());
+        await using var db = _server.Db();
+        Assert.False((await db.Notifications.SingleAsync()).PushPending);
+    }
+
+    [Fact]
+    public async Task Service_worker_reports_a_renewed_subscription()
+    {
+        var id = await Subscribe(_browser);
+        using var renewed = new FakeBrowser();
+        var http = _server.CreateClient();
+
+        var response = await http.PostAsJsonAsync(PushEndpoints.ResubscribePath, Request(_browser.Endpoint, renewed));
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var device = Assert.Single(await Service.GetSubscriptionsAsync());
+        Assert.Equal((id, renewed.Endpoint, renewed.P256dh, "Chrome auf Android"), (device.Id, device.Endpoint, device.P256dh, device.Device));
+        await Service.NotifyAsync(null, "Neu", "n", null);
+        Assert.Equal("Neu", renewed.Decrypt(Assert.Single(_push.Requests).Body).GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task Renewal_of_an_unknown_or_removed_device_is_refused()
+    {
+        using var renewed = new FakeBrowser();
+        var http = _server.CreateClient();
+
+        var response = await http.PostAsJsonAsync(PushEndpoints.ResubscribePath, Request(_browser.Endpoint, renewed));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await Service.GetSubscriptionsAsync());
+    }
+
+    [Fact]
+    public async Task Renewal_from_another_site_is_refused()
+    {
+        await Subscribe(_browser);
+        using var renewed = new FakeBrowser();
+        using var request = new HttpRequestMessage(HttpMethod.Post, PushEndpoints.ResubscribePath)
+        {
+            Content = JsonContent.Create(Request(_browser.Endpoint, renewed)),
+        };
+        request.Headers.Add("Origin", "https://evil.example");
+
+        var response = await _server.CreateClient().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(_browser.Endpoint, Assert.Single(await Service.GetSubscriptionsAsync()).Endpoint);
+    }
+
+    private static PushEndpoints.ResubscribeRequest Request(string oldEndpoint, FakeBrowser renewed) =>
+        new(oldEndpoint, new PushEndpoints.Subscription(renewed.Endpoint, new PushEndpoints.SubscriptionKeys(renewed.P256dh, renewed.Auth)));
 
     [Fact]
     public async Task Long_texts_are_shortened_to_fit()

@@ -109,7 +109,28 @@ public sealed class NotificationService(
         return await SubscribeAsync(endpoint, p256dh, auth, userAgent, origin, ct);
     }
 
+    /// <summary>The push service replaced a browser's subscription: the known one takes over the new endpoint and keys.
+    /// False when the old endpoint is unknown (never enabled, or removed in the settings).</summary>
+    public async Task<bool> ReplaceAsync(string oldEndpoint, string endpoint, string p256dh, string auth, CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("Push endpoint must be an https URL.", nameof(endpoint));
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var subscription = await db.PushSubscriptions.SingleOrDefaultAsync(s => s.Endpoint == oldEndpoint, ct);
+        if (subscription is null) return false;
+        if (endpoint != oldEndpoint) await db.PushSubscriptions.Where(s => s.Endpoint == endpoint).ExecuteDeleteAsync(ct);
+        subscription.Endpoint = endpoint;
+        subscription.P256dh = p256dh;
+        subscription.Auth = auth;
+        subscription.LastError = null;
+        subscription.LastSeenAt = time.GetUtcNow();
+        await db.SaveChangesAsync(ct);
+        log.LogInformation("Push subscription {Id} ({Device}) renewed by the push service", subscription.Id, subscription.Device);
+        return true;
+    }
+
     public async Task UnsubscribeAsync(
+
 string endpoint, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -154,7 +175,7 @@ string endpoint, CancellationToken ct = default)
     {
         var key = await GetKeyAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var subscriptions = await db.PushSubscriptions.Where(s => onlyId == null || s.Id == onlyId).ToListAsync(ct);
+        var subscriptions = await db.PushSubscriptions.AsNoTracking().Where(s => onlyId == null || s.Id == onlyId).ToListAsync(ct);
         var payload = Payload(message);
         var results = new List<PushResult>();
         foreach (var subscription in subscriptions)
@@ -172,23 +193,24 @@ string endpoint, CancellationToken ct = default)
                 result = new PushResult(PushOutcome.Gone, e.Message);
             }
             results.Add(result);
+            // Written per device and by id: a device removed in the settings meanwhile is simply no longer there.
+            var row = db.PushSubscriptions.Where(s => s.Id == subscription.Id);
             switch (result.Outcome)
             {
                 case PushOutcome.Delivered:
-                    subscription.LastSuccessAt = time.GetUtcNow();
-                    subscription.LastError = null;
+                    var now = time.GetUtcNow();
+                    await row.ExecuteUpdateAsync(s => s.SetProperty(p => p.LastSuccessAt, now).SetProperty(p => p.LastError, (string?)null), ct);
                     break;
                 case PushOutcome.Gone:
                     log.LogInformation("Removing push subscription {Id} ({Device}): {Error}", subscription.Id, subscription.Device, result.Error);
-                    db.PushSubscriptions.Remove(subscription);
+                    await row.ExecuteDeleteAsync(ct);
                     break;
                 default:
                     log.LogWarning("Push to {Device} failed: {Error}", subscription.Device, result.Error);
-                    subscription.LastError = result.Error;
+                    await row.ExecuteUpdateAsync(s => s.SetProperty(p => p.LastError, result.Error), ct);
                     break;
             }
         }
-        await db.SaveChangesAsync(ct);
         return results;
     }
 
