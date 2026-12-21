@@ -49,3 +49,13 @@ html, body {
 .fm-reconnect.components-reconnect-retrying .fm-reconnect-retrying { display: inline; }
 .fm-reconnect.components-reconnect-failed .fm-reconnect-failed,
 .fm-reconnect.components-reconnect-rejected .fm-reconnect-failed { display: inline; }
+
+/* Transactions */
+.fm-transactions { padding: 0; }
+.fm-day { font-weight: 500; text-transform: none; line-height: 20px; padding-top: 14px !important; padding-bottom: 2px !important; color: var(--mud-palette-text-secondary); }
+.fm-transaction { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
+.fm-transaction-text { flex: 1; min-width: 0; }
+.fm-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
+.fm-amount-in { color: var(--mud-palette-success); }
+.fm-figure { font-variant-numeric: tabular-nums; }

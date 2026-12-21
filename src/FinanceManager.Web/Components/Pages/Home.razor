@@ -1,8 +1,82 @@
 @page "/"
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Services
+@inject TransactionQueries Queries
+@inject SyncService SyncService
+@inject TimeProvider Time
+@implements IDisposable
 
 <PageTitle>Übersicht · Finanzen</PageTitle>
 
 <MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Übersicht</MudText>
-<MudPaper Class="pa-4" Elevation="0" Outlined="true">
-    <MudText>Noch keine Daten. Sobald das C24-Konto verbunden ist, erscheinen hier Kontostand, Ausgaben und Auffälligkeiten.</MudText>
-</MudPaper>
+
+@if (_overview is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (!_overview.Connected && _overview.Accounts.Count == 0)
+{
+    <MudPaper Class="pa-4" Elevation="0" Outlined="true">
+        <MudText GutterBottom="true">Noch kein Konto verbunden.</MudText>
+        <MudButton Href="/settings" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Link">C24 verbinden</MudButton>
+    </MudPaper>
+}
+else
+{
+    <MudGrid Spacing="3">
+        @foreach (var account in _overview.Accounts)
+        {
+            <MudItem xs="12" sm="6" md="4">
+                <MudPaper Class="pa-4" Elevation="0" Outlined="true">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@(account.Name ?? "Kontostand")</MudText>
+                    <MudText Typo="Typo.h4" Class="fm-figure">@(account.Balance is { } b ? Format.Money(b, account.Currency) : "–")</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@Format.Iban(account.Iban)</MudText>
+                </MudPaper>
+            </MudItem>
+        }
+        <MudItem xs="12" sm="6" md="4">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Format.German.DateTimeFormat.GetMonthName(Today.Month)</MudText>
+                <MudText Typo="Typo.h4" Class="fm-figure">@Format.SignedMoney(_overview.Month.Net)</MudText>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    Einnahmen @Format.Money(_overview.Month.Income) · Ausgaben @Format.Money(-_overview.Month.Expenses)
+                </MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <MudPaper Class="mt-4" Elevation="0" Outlined="true">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="px-4 pt-3">
+            <MudText Typo="Typo.h6">Letzte Buchungen</MudText>
+            <MudSpacer />
+            <MudButton Href="/transactions" Variant="Variant.Text" Color="Color.Primary">Alle</MudButton>
+        </MudStack>
+        <TransactionList Transactions="_overview.Latest" Empty="Noch keine Buchungen abgerufen." />
+    </MudPaper>
+    @if (_overview.LastSyncAt is { } last)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+            Zuletzt abgerufen @TimeZoneInfo.ConvertTime(last, Time.LocalTimeZone).ToString("g", Format.German)
+        </MudText>
+    }
+}
+
+@code {
+    private Overview? _overview;
+
+    private DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Time.GetUtcNow(), Time.LocalTimeZone).DateTime);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _overview = await Queries.GetOverviewAsync();
+        SyncService.Completed += OnSyncCompleted;
+    }
+
+    private void OnSyncCompleted() => _ = InvokeAsync(async () =>
+    {
+        _overview = await Queries.GetOverviewAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => SyncService.Completed -= OnSyncCompleted;
+}

@@ -15,7 +15,7 @@
         </CardHeaderAvatar>
         <CardHeaderContent>
             <MudText Typo="Typo.h6">Bankverbindung</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary">C24 über Enable Banking</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">C24 über Enable Banking</MudText>
         </CardHeaderContent>
     </MudCardHeader>
     <MudCardContent>
@@ -35,7 +35,7 @@
             <MudText>Noch kein Konto verbunden. Die Anmeldung läuft direkt bei C24; die App erhält danach lesenden Zugriff auf Umsätze und Kontostand.</MudText>
             @if (_connection is not null)
             {
-                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
                     Letzte Verbindung @StatusText(_connection.Status).ToLowerInvariant() (@_connection.AspspName).
                 </MudText>
             }
@@ -65,7 +65,7 @@
                 }
                 @foreach (var account in _connection.Accounts)
                 {
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">@(account.Name ?? "Konto") · @FormatIban(account.Iban)</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@(account.Name ?? "Konto") · @FormatIban(account.Iban)</MudText>
                 }
             </MudStack>
         }

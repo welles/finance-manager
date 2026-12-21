@@ -19,6 +19,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(o =>
 builder.Services.Configure<EnableBankingOptions>(builder.Configuration.GetSection(EnableBankingOptions.Section));
 builder.Services.AddHttpClient<IEnableBankingApi, EnableBankingClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton<BankConnectionService>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.TransactionQueries>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();

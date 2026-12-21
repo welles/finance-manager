@@ -1,8 +1,68 @@
 @page "/transactions"
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services
+@inject TransactionQueries Queries
+@inject SyncService SyncService
+@implements IDisposable
 
 <PageTitle>Buchungen · Finanzen</PageTitle>
 
 <MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Buchungen</MudText>
-<MudPaper Class="pa-4" Elevation="0" Outlined="true">
-    <MudText>Noch keine Buchungen vorhanden.</MudText>
+
+<MudTextField T="string" Value="_search" ValueChanged="Search" DebounceInterval="300" Immediate="true"
+              Placeholder="Empfänger oder Zweck suchen" Adornment="Adornment.Start"
+              AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
+              Clearable="true" Class="mb-3" />
+
+<MudPaper Elevation="0" Outlined="true">
+    <TransactionList Transactions="_transactions" Empty="@(string.IsNullOrWhiteSpace(_search) ? "Noch keine Buchungen abgerufen." : "Nichts gefunden.")" />
 </MudPaper>
+@if (_hasMore)
+{
+    <div class="d-flex justify-center mt-3">
+        <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="LoadMore">Mehr laden</MudButton>
+    </div>
+}
+
+@code {
+    private const int PageSize = 100;
+    private readonly List<Transaction> _transactions = [];
+    private string? _search;
+    private bool _hasMore;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Reload();
+        SyncService.Completed += OnSyncCompleted;
+    }
+
+    private async Task Search(string? value)
+    {
+        _search = value;
+        await Reload();
+    }
+
+    private async Task Reload()
+    {
+        var page = await Queries.SearchAsync(_search, 0, PageSize + 1);
+        _transactions.Clear();
+        _transactions.AddRange(page.Take(PageSize));
+        _hasMore = page.Count > PageSize;
+    }
+
+    private async Task LoadMore()
+    {
+        var page = await Queries.SearchAsync(_search, _transactions.Count, PageSize + 1);
+        _transactions.AddRange(page.Take(PageSize));
+        _hasMore = page.Count > PageSize;
+    }
+
+    private void OnSyncCompleted() => _ = InvokeAsync(async () =>
+    {
+        await Reload();
+        StateHasChanged();
+    });
+
+    public void Dispose() => SyncService.Completed -= OnSyncCompleted;
+}

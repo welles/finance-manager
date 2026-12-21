@@ -15,3 +15,6 @@ keys-dev/
 # Nix
 result
 .direnv/
+
+# Local screenshots
+.screens/

@@ -1,0 +1,37 @@
+@using FinanceManager.Web.Data
+@inject TimeProvider Time
+
+@if (Transactions.Count == 0)
+{
+    <MudText Class="mud-text-secondary pa-4">@Empty</MudText>
+}
+else
+{
+    var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Time.GetUtcNow(), Time.LocalTimeZone).DateTime);
+    <MudList T="string" Dense="true" Class="fm-transactions" ReadOnly="true">
+        @foreach (var group in Transactions.GroupBy(t => t.Status == TransactionStatus.Pending ? (DateOnly?)null : t.BookingDate))
+        {
+            <MudListSubheader Class="fm-day">@(group.Key is { } day ? Format.Day(day, today) : "Vorgemerkt")</MudListSubheader>
+            @foreach (var t in group)
+            {
+                <MudListItem T="string">
+                    <div class="fm-transaction">
+                        <div class="fm-transaction-text">
+                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@(t.CounterpartyName ?? t.BankTransactionCode ?? "Unbekannt")</MudText>
+                            @if (!string.IsNullOrEmpty(t.RemittanceInformation))
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@t.RemittanceInformation</MudText>
+                            }
+                        </div>
+                        <MudText Typo="Typo.body1" Class="@(t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in")">@Format.SignedMoney(t.Amount, t.Currency)</MudText>
+                    </div>
+                </MudListItem>
+            }
+        }
+    </MudList>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Transaction> Transactions { get; set; } = [];
+    [Parameter] public string Empty { get; set; } = "Keine Buchungen.";
+}
