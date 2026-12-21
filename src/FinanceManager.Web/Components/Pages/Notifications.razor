@@ -1,0 +1,86 @@
+@page "/notifications"
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Notifications
+@inject NotificationService Service
+@inject TimeProvider Time
+@implements IDisposable
+
+<PageTitle>Mitteilungen · Finanzen</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Mitteilungen</MudText>
+
+@if (_items is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_items.Count == 0)
+{
+    <MudText Class="mud-text-secondary">Noch keine Mitteilungen. Erinnerungen und Warnungen erscheinen hier und als Push auf den Geräten, die du in den <MudLink Href="settings">Einstellungen</MudLink> aktiviert hast.</MudText>
+}
+else
+{
+    <MudPaper Outlined="true" Elevation="0">
+        <MudList T="string" Dense="false" Padding="false">
+            @foreach (var (item, i) in _items.Select((n, i) => (n, i)))
+            {
+                @if (i > 0)
+                {
+                    <MudDivider />
+                }
+                <MudListItem T="string" Href="@item.Url?.TrimStart('/')" Class="@(_unreadIds.Contains(item.Id) ? "fm-unread" : null)">
+                    <MudStack Spacing="0">
+                        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Baseline" Spacing="2">
+                            <MudText Typo="Typo.subtitle1">@item.Title</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary text-nowrap">@When(item.CreatedAt)</MudText>
+                        </MudStack>
+                        <MudText Typo="Typo.body2">@item.Body</MudText>
+                    </MudStack>
+                </MudListItem>
+            }
+        </MudList>
+    </MudPaper>
+}
+
+@code {
+    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
+    private List<Notification>? _items;
+    private HashSet<int> _unreadIds = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Service.Changed += OnChanged;
+    }
+
+    // Read once seen in the interactive page (not by the prerendering); stays highlighted until the next visit.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _unreadIds.Count > 0) await Service.MarkAllReadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _items = await Service.GetLatestAsync(100);
+        _unreadIds.UnionWith(_items.Where(n => n.ReadAt is null).Select(n => n.Id));
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        var before = _items?.Count ?? 0;
+        await LoadAsync();
+        StateHasChanged();
+        if (_items!.Count > before) await Service.MarkAllReadAsync();
+    });
+
+    public void Dispose() => Service.Changed -= OnChanged;
+
+    private string When(DateTimeOffset at)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, Time.LocalTimeZone);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Time.GetUtcNow(), Time.LocalTimeZone).DateTime);
+        var day = DateOnly.FromDateTime(local.DateTime);
+        return day == today ? local.ToString("HH:mm", Culture)
+            : day == today.AddDays(-1) ? "Gestern " + local.ToString("HH:mm", Culture)
+            : local.ToString(day.Year == today.Year ? "d. MMM" : "d. MMM yyyy", Culture);
+    }
+}

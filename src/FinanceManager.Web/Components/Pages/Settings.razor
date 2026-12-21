@@ -5,7 +5,10 @@
 <PageTitle>Einstellungen · Finanzen</PageTitle>
 
 <MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Einstellungen</MudText>
-<BankConnectionCard />
+<MudStack Spacing="4">
+    <BankConnectionCard />
+    <NotificationsCard />
+</MudStack>
 
 @code {
     [SupplyParameterFromQuery(Name = "bank")] private string? Bank { get; set; }

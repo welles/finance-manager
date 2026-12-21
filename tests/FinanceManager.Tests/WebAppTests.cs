@@ -8,6 +8,7 @@ public sealed class WebAppTests
     [InlineData("/", "Übersicht")]
     [InlineData("/transactions", "Buchungen")]
     [InlineData("/settings", "Einstellungen")]
+    [InlineData("/notifications", "Mitteilungen")]
     public async Task Pages_render(string path, string heading)
     {
         await using var server = new TestServer();
@@ -31,6 +32,7 @@ public sealed class WebAppTests
     [InlineData("/icons/icon-192.png")]
     [InlineData("/icons/icon-512.png")]
     [InlineData("/icons/maskable-512.png")]
+    [InlineData("/icons/badge-96.png")]
     public async Task Pwa_assets_are_served(string path)
     {
         await using var server = new TestServer();

@@ -3,6 +3,7 @@ using FinanceManager.Web.Banking;
 using FinanceManager.Web.Components;
 using FinanceManager.Web.Security;
 using FinanceManager.Web.Data;
+using FinanceManager.Web.Notifications;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,10 @@ builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();
 builder.Services.AddSingleton<SyncTrigger>();
 builder.Services.AddSingleton<ISyncTrigger>(sp => sp.GetRequiredService<SyncTrigger>());
+builder.Services.AddHttpClient(WebPushClient.Name, c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddSingleton<WebPushClient>();
+builder.Services.AddSingleton<NotificationService>();
+builder.Services.AddSingleton<ReminderService>();
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>

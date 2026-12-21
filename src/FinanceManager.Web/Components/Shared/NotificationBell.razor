@@ -1,0 +1,27 @@
+@using FinanceManager.Web.Notifications
+@inject NotificationService Notifications
+@implements IDisposable
+
+<MudTooltip Text="Mitteilungen">
+    <MudBadge Content="_unread" Visible="_unread > 0" Color="Color.Error" Overlap="true" Bordered="true" Max="99">
+        <MudIconButton Href="notifications" Icon="@Icons.Material.Outlined.Notifications" Color="Color.Inherit" aria-label="Mitteilungen" />
+    </MudBadge>
+</MudTooltip>
+
+@code {
+    private int _unread;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _unread = await Notifications.CountUnreadAsync();
+        Notifications.Changed += OnChanged;
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        _unread = await Notifications.CountUnreadAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Notifications.Changed -= OnChanged;
+}

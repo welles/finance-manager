@@ -7,6 +7,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<BankConnection> Connections => Set<BankConnection>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<AppSetting> Settings => Set<AppSetting>();
 
     /// <summary>Unicode-aware lower case in queries (see <see cref="SqliteFunctions"/>).</summary>
     [DbFunction(SqliteFunctions.Lower, IsBuiltIn = false)]
@@ -42,6 +45,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(t => t.BookingDate);
             e.HasOne(t => t.Account).WithMany(a => a.Transactions).OnDelete(DeleteBehavior.Cascade);
             e.Ignore(t => t.Amount);
+        });
+        model.Entity<PushSubscription>(e =>
+        {
+            e.ToTable("push_subscriptions");
+            e.HasIndex(p => p.Endpoint).IsUnique();
+        });
+        model.Entity<Notification>(e =>
+        {
+            e.ToTable("notifications");
+            e.HasIndex(n => n.Key).IsUnique();
+            e.HasIndex(n => n.CreatedAt);
+        });
+        model.Entity<AppSetting>(e =>
+        {
+            e.ToTable("settings");
+            e.HasKey(s => s.Key);
+            e.Property(s => s.Key).HasMaxLength(100);
         });
     }
 }

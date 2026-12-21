@@ -1,0 +1,23 @@
+@using FinanceManager.Web.Notifications
+@inject IJSRuntime JS
+@inject NotificationService Notifications
+@inject NavigationManager Navigation
+@inject ILogger<PushRegistration> Log
+
+@code {
+    // Reports the browser's subscription on every visit: keeps it current after the push service renewed it
+    // (pushsubscriptionchange in the service worker) and shows when the device was last used.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var state = await PushInterop.GetStateAsync(JS);
+            await PushInterop.RegisterAsync(Notifications, state, PushInterop.Origin(Navigation));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ArgumentException)
+        {
+            Log.LogDebug(e, "Push state unavailable");
+        }
+    }
+}

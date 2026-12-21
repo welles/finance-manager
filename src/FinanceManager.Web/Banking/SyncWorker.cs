@@ -1,13 +1,16 @@
 using FinanceManager.Web.Data;
+using FinanceManager.Web.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace FinanceManager.Web.Banking;
 
-/// <summary>Runs the sync every <see cref="SyncOptions.Interval"/> after the last one, and right away when asked.</summary>
+/// <summary>Runs the sync every <see cref="SyncOptions.Interval"/> after the last one, and right away when asked;
+/// checks the reminders at start and after every sync.</summary>
 public sealed class SyncWorker(
     SyncService sync,
     SyncTrigger trigger,
+    ReminderService reminders,
     IDbContextFactory<AppDbContext> dbFactory,
     IOptions<SyncOptions> options,
     TimeProvider time,
@@ -21,6 +24,7 @@ public sealed class SyncWorker(
         if (!options.Value.Enabled) return;
         while (!stoppingToken.IsCancellationRequested)
         {
+            await CheckRemindersAsync(stoppingToken);
             var delay = await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
@@ -39,6 +43,18 @@ public sealed class SyncWorker(
             {
                 log.LogError(e, "Sync crashed");
             }
+        }
+    }
+
+    private async Task CheckRemindersAsync(CancellationToken ct)
+    {
+        try
+        {
+            await reminders.CheckAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Checking the reminders failed");
         }
     }
 
