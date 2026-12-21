@@ -47,7 +47,7 @@ public sealed class AccountTests : IAsyncDisposable
     {
         await SeedAccounts();
         // Girokonto → Tagesgeld: the debit names an IBAN of the Tagesgeld nobody told us, the credit the Girokonto's.
-        var toSavings = await Add(_giro, -100_00, "2026-06-12", "DE11111111110000000001");
+        var toSavings = await Add(_giro, -100_00, "2026-06-12", "DE11 3704 0044 0000 0000 01");
         var arrived = await Add(_savings, 100_00, "2026-06-13", GiroIban);
         // Tagesgeld → Girokonto, neither side with IBAN.
         var back = await Add(_savings, -30_00, "2026-06-14", null);
@@ -142,6 +142,24 @@ public sealed class AccountTests : IAsyncDisposable
         await Detector.DetectAsync();
 
         Assert.Null(await Link(credit));
+    }
+
+    [Fact]
+    public async Task Payment_to_another_bank_is_no_transfer_to_the_tagesgeld()
+    {
+        await SeedAccounts();
+        // Same day, same amount: the rent (other bank, lower id) and the real transfer (IBAN at the own bank).
+        var rent = await Add(_giro, -100_00, "2026-06-12", "DE11 1111 1111 0000 0000 01", "Vermieter");
+        var toSavings = await Add(_giro, -100_00, "2026-06-12", "DE11 3704 0044 0000 0000 01");
+        var arrived = await Add(_savings, 100_00, "2026-06-12", GiroIban);
+        // Interest without IBAN on the Tagesgeld next to a payment of the same amount at another bank.
+        var payment = await Add(_giro, -3_21, "2026-06-30", Shop);
+        var interest = await Add(_savings, 3_21, "2026-06-30", null);
+
+        await Detector.DetectAsync();
+
+        Assert.Equal(((int?)null, _savings.Id, _giro.Id), (await Link(rent), await Link(toSavings), await Link(arrived)));
+        Assert.Equal(((int?)null, (int?)null), (await Link(payment), await Link(interest)));
     }
 
     [Fact]
@@ -307,7 +325,8 @@ public sealed class AccountTests : IAsyncDisposable
             new("uid-1", "hash-1", new AccountIdentification(GiroIban), "Girokonto", null, "EUR"),
             new("uid-2", "hash-2", new AccountIdentification(null), "Tagesgeld", null, "EUR", "SVGS"),
         ];
-        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "500.00", "2026-06-10", "C24 Tagesgeld")];
+        // The debit names the Tagesgeld's IBAN (at the Girokonto's bank), which the bank does not give for the account.
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "500.00", "2026-06-10", "C24 Tagesgeld") with { CreditorAccount = new AccountIdentification("DE11370400440000000001") }];
         _bank.Transactions["uid-2"] = [FakeBank.Credit("r2", "500.00", "2026-06-10", "Max Mustermann") with { DebtorAccount = new AccountIdentification(GiroIban) }];
         await Connect();
 
