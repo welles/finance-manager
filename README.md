@@ -32,8 +32,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       three days, and count neither as income nor as expenses
 - [x] **Phase 2 – Reminders**: Web Push 14, 7, 3 and 1 days before the consent ends, when it has ended, and when the
       sync has been failing for a day
-- [ ] **Phase 3 – AI categorisation**: Claude categorises new transactions, corrections become rules, recurring
-      payments and subscriptions are detected
+- [x] **Phase 3 – AI categorisation**: editable German categories; after every sync rules sort first, the rest goes
+      to Claude (Opus 5.5, low effort, structured output limited to the category names, server-side refusal fallback)
+      with only amount, counterparty, purpose and booking kind; a correction can become a rule for that counterparty
+      and direction; recurring payments (monthly to yearly, price increases) are found without AI on *Fixkosten*
 - [ ] **Phase 4 – Dashboard**: balance history, spending by category, month comparison, budgets
 - [ ] **Phase 5 – Monitoring and assistant**: push alerts (unusual transactions, budgets, price increases, duplicate
       debits), monthly report, chat with tool use over the data
@@ -64,6 +66,8 @@ dotnet test --solution FinanceManager.slnx
 | `EnableBanking__AspspName` | exact bank name at Enable Banking; default: the German bank whose name contains "C24" |
 | `FinanceManager__Sync__Interval` | default `06:00:00` |
 | `FinanceManager__Sync__InitialDays` | how far back the first sync reaches, default `730` |
+| `Anthropic__ApiKey` | Claude API key for the categorisation; without it only rules sort |
+| `Anthropic__Model` | default `claude-opus-5-5` |
 
 ## Enable Banking setup
 

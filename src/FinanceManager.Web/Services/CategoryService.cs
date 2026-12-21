@@ -1,0 +1,151 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>The categories, the user's choices for single bookings and the rules learnt from them.</summary>
+public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
+{
+    /// <summary>The starting set; the user changes it in the settings.</summary>
+    internal static readonly (string Name, string Description)[] Defaults =
+    [
+        ("Wohnen", "Miete, Nebenkosten, Strom, Gas, Internet, Rundfunkbeitrag"),
+        ("Lebensmittel", "Supermarkt, Drogerie, Bäcker"),
+        ("Restaurant & Café", "Essen gehen, Lieferdienste, Kantine"),
+        ("Mobilität", "Tanken, ÖPNV, Bahn, Carsharing, Auto, Parken"),
+        ("Versicherungen", "Haftpflicht, Kfz, Hausrat, Berufsunfähigkeit"),
+        ("Abos & Mitgliedschaften", "Streaming, Software, Mobilfunk, Fitnessstudio, Vereine"),
+        ("Gesundheit", "Apotheke, Arzt, Krankenkasse"),
+        ("Shopping", "Kleidung, Elektronik, Haushalt, Online-Shops"),
+        ("Freizeit & Reisen", "Hobbys, Kino, Konzerte, Urlaub, Hotels, Flüge"),
+        ("Bargeld", "Abhebungen am Automaten"),
+        ("Gebühren & Zinsen", "Kontoführung, Kartengebühren, Zinsen"),
+        ("Steuern & Abgaben", "Finanzamt, Kfz-Steuer, Gebühren von Behörden"),
+        ("Spenden & Geschenke", ""),
+        ("Einkommen", "Gehalt, Lohn, Honorare"),
+        ("Erstattungen", "Rückzahlungen, Gutschriften von Händlern, Steuererstattung"),
+        ("Sonstiges", ""),
+    ];
+
+    /// <summary>Raised after categories, rules or a booking's category changed.</summary>
+    public event Action? Changed;
+
+    internal void NotifyChanged() => Changed?.Invoke();
+
+    public async Task SeedAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await db.Categories.AnyAsync(ct)) return;
+        var order = 0;
+        db.Categories.AddRange(Defaults.Select(d => new Category
+        {
+            Name = d.Name, Description = d.Description.Length == 0 ? null : d.Description, SortOrder = order++,
+        }));
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<List<Category>> GetCategoriesAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ThenBy(c => c.Name).ToListAsync(ct);
+    }
+
+    public async Task<Category> SaveCategoryAsync(int? id, string name, string? description, CancellationToken ct = default)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 50) throw new ArgumentException("Der Name muss 1 bis 50 Zeichen lang sein.", nameof(name));
+        if (name == ICategoryClassifier.Unclear) throw new ArgumentException("Dieser Name ist reserviert.", nameof(name));
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await db.Categories.AnyAsync(c => c.Name == name && c.Id != id, ct))
+            throw new ArgumentException("Diese Kategorie gibt es schon.", nameof(name));
+        var category = id is { } existing
+            ? await db.Categories.SingleAsync(c => c.Id == existing, ct)
+            : db.Categories.Add(new Category { Name = name, SortOrder = (await db.Categories.MaxAsync(c => (int?)c.SortOrder, ct) ?? 0) + 1 }).Entity;
+        category.Name = name;
+        category.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        await db.SaveChangesAsync(ct);
+        // A new category may fit what Claude found unclear before.
+        if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None), ct);
+        Changed?.Invoke();
+        return category;
+    }
+
+    /// <summary>Its bookings are sorted again (rules and Claude), except where the user chose: those lose the category.</summary>
+    public async Task DeleteCategoryAsync(int id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.Transactions.Where(t => t.CategoryId == id && t.CategorySource != CategorySource.User)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, (int?)null).SetProperty(t => t.CategorySource, CategorySource.None), ct);
+        await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The user's choice for one booking; with <paramref name="remember"/> also for every other booking with
+    /// this counterparty in the same direction, now and in future (except other choices of the user).</summary>
+    public async Task SetCategoryAsync(int transactionId, int? categoryId, bool remember, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var t = await db.Transactions.SingleAsync(x => x.Id == transactionId, ct);
+        t.CategoryId = categoryId;
+        t.CategorySource = categoryId is null ? CategorySource.None : CategorySource.User;
+        var key = CounterpartyKey.For(t);
+        var incoming = t.AmountMinor > 0;
+        if (remember && key is not null && categoryId is { } category)
+        {
+            var rule = await db.CategoryRules.SingleOrDefaultAsync(r => r.Counterparty == key && r.Incoming == incoming, ct);
+            if (rule is null)
+            {
+                rule = new CategoryRule { Counterparty = key, Incoming = incoming, CreatedAt = time.GetUtcNow() };
+                db.CategoryRules.Add(rule);
+            }
+            rule.CategoryId = category;
+            rule.Label = t.CounterpartyName ?? t.CounterpartyIban;
+        }
+        await db.SaveChangesAsync(ct);
+        if (remember && key is not null && categoryId is not null) await ApplyRulesAsync(db, ct);
+        Changed?.Invoke();
+    }
+
+    public async Task<List<CategoryRule>> GetRulesAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.CategoryRules.AsNoTracking().Include(r => r.Category).OrderBy(r => r.Label).ToListAsync(ct);
+    }
+
+    /// <summary>The bookings it sorted are sorted again (Claude).</summary>
+    public async Task DeleteRuleAsync(int id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var rule = await db.CategoryRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null) return;
+        var candidates = await db.Transactions.Where(t => t.CategorySource == CategorySource.Rule && t.CategoryId == rule.CategoryId).ToListAsync(ct);
+        foreach (var t in candidates.Where(t => CounterpartyKey.For(t) == rule.Counterparty && (t.AmountMinor > 0) == rule.Incoming))
+        {
+            t.CategoryId = null;
+            t.CategorySource = CategorySource.None;
+        }
+        db.CategoryRules.Remove(rule);
+        await db.SaveChangesAsync(ct);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Applies the rules to every booking not chosen by the user; returns how many changed.</summary>
+    internal static async Task<int> ApplyRulesAsync(AppDbContext db, CancellationToken ct)
+    {
+        var rules = await db.CategoryRules.AsNoTracking().ToDictionaryAsync(r => (r.Counterparty, r.Incoming), r => r.CategoryId, ct);
+        if (rules.Count == 0) return 0;
+        var transactions = await db.Transactions.Where(t => t.CategorySource != CategorySource.User && t.TransferAccountId == null).ToListAsync(ct);
+        var changed = 0;
+        foreach (var t in transactions)
+        {
+            if (CounterpartyKey.For(t) is not { } key || !rules.TryGetValue((key, t.AmountMinor > 0), out var category)) continue;
+            if (t.CategoryId == category && t.CategorySource == CategorySource.Rule) continue;
+            t.CategoryId = category;
+            t.CategorySource = CategorySource.Rule;
+            changed++;
+        }
+        await db.SaveChangesAsync(ct);
+        return changed;
+    }
+}

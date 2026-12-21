@@ -10,6 +10,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AppSetting> Settings => Set<AppSetting>();
+    public DbSet<Category> Categories => Set<Category>();
+    public DbSet<CategoryRule> CategoryRules => Set<CategoryRule>();
 
     /// <summary>Unicode-aware lower case in queries (see <see cref="SqliteFunctions"/>).</summary>
     [DbFunction(SqliteFunctions.Lower, IsBuiltIn = false)]
@@ -48,6 +50,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(t => t.BookingDate);
             e.HasOne(t => t.Account).WithMany(a => a.Transactions).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(t => t.TransferAccount).WithMany().HasForeignKey(t => t.TransferAccountId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(t => t.Category).WithMany().HasForeignKey(t => t.CategoryId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(t => t.CategoryId);
             e.Ignore(t => t.Amount);
         });
         model.Entity<PushSubscription>(e =>
@@ -60,6 +64,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("notifications");
             e.HasIndex(n => n.Key).IsUnique();
             e.HasIndex(n => n.CreatedAt);
+        });
+        model.Entity<Category>(e =>
+        {
+            e.ToTable("categories");
+            e.HasIndex(c => c.Name).IsUnique();
+            e.Property(c => c.Name).HasMaxLength(50);
+            e.Property(c => c.Description).HasMaxLength(300);
+        });
+        model.Entity<CategoryRule>(e =>
+        {
+            e.ToTable("category_rules");
+            e.HasIndex(r => new { r.Counterparty, r.Incoming }).IsUnique();
+            e.HasOne(r => r.Category).WithMany().OnDelete(DeleteBehavior.Cascade);
         });
         model.Entity<AppSetting>(e =>
         {

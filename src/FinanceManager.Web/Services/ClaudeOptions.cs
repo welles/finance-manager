@@ -1,0 +1,22 @@
+namespace FinanceManager.Web.Services;
+
+/// <summary>Claude API settings (<c>Anthropic__ApiKey</c>, ...); without a key the categorisation only applies rules.</summary>
+public sealed class ClaudeOptions
+{
+    public const string Section = "Anthropic";
+
+    public string? ApiKey { get; set; }
+
+    public string Model { get; set; } = "claude-opus-5-5";
+
+    /// <summary>Sorting bookings into a fixed list needs little thinking.</summary>
+    public string Effort { get; set; } = "low";
+
+    /// <summary>Bookings per request.</summary>
+    public int BatchSize { get; set; } = 40;
+
+    /// <summary>Upper bound per run, so a first run over two years of history stays a known cost; the next run goes on.</summary>
+    public int MaxPerRun { get; set; } = 1000;
+
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(ApiKey);
+}

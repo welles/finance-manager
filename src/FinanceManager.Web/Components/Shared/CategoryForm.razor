@@ -1,0 +1,24 @@
+<MudStack Spacing="2" Class="py-2">
+    <MudTextField @bind-Value="Draft.Name" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="50" Immediate="true" />
+    <MudTextField @bind-Value="Draft.Description" Label="Was gehört dazu? (für Claude, optional)" Variant="Variant.Outlined"
+                  Margin="Margin.Dense" MaxLength="300" />
+    <MudStack Row="true" Spacing="2">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(Draft.Name))"
+                   OnClick="() => OnSave.InvokeAsync(Draft)">Speichern</MudButton>
+        <MudButton Variant="Variant.Text" Disabled="Busy" OnClick="OnCancel">Abbrechen</MudButton>
+    </MudStack>
+</MudStack>
+
+@code {
+    public sealed class Model
+    {
+        public int? Id { get; init; }
+        public string? Name { get; set; }
+        public string? Description { get; set; }
+    }
+
+    [Parameter, EditorRequired] public Model Draft { get; set; } = null!;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<Model> OnSave { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+}

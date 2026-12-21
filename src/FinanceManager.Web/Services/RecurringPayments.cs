@@ -1,0 +1,110 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Services;
+
+public enum Interval
+{
+    Monthly,
+    Quarterly,
+    HalfYearly,
+    Yearly,
+}
+
+/// <summary>A payment that comes back at a steady interval: rent, insurance, subscriptions.</summary>
+public sealed record RecurringPayment(
+    string Label,
+    string? Category,
+    Interval Interval,
+    decimal LastAmount,
+    DateOnly LastDate,
+    DateOnly NextDate,
+    int Count,
+    decimal? PreviousAmount)
+{
+    /// <summary>What it costs a year at the last amount.</summary>
+    public decimal YearlyCost => LastAmount * Interval switch
+    {
+        Interval.Monthly => 12, Interval.Quarterly => 4, Interval.HalfYearly => 2, _ => 1,
+    };
+
+    public decimal MonthlyCost => YearlyCost / 12;
+
+    /// <summary>The last amount is higher than the one before it changed (a price increase).</summary>
+    public bool Increased => PreviousAmount is { } previous && LastAmount > previous;
+}
+
+/// <summary>Finds recurring payments in the outgoing bookings of the last 15 months: at least three payments to the same
+/// counterparty at steady intervals and similar amounts, the last one not overdue. No AI involved.</summary>
+public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
+{
+    private static readonly (Interval Interval, int Days, int Tolerance)[] Intervals =
+        [(Interval.Monthly, 30, 5), (Interval.Quarterly, 91, 10), (Interval.HalfYearly, 182, 15), (Interval.Yearly, 365, 20)];
+
+    /// <summary>Amounts may vary this much around their median (electricity installments, price increases).</summary>
+    private const decimal AmountTolerance = 0.25m;
+
+    public async Task<List<RecurringPayment>> FindAsync(CancellationToken ct = default)
+    {
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var since = today.AddMonths(-15);
+        var debits = await db.Transactions.AsNoTracking().Include(t => t.Category)
+            .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= since)
+            .ToListAsync(ct);
+        return Find(debits, today);
+    }
+
+    internal static List<RecurringPayment> Find(IEnumerable<Transaction> debits, DateOnly today)
+    {
+        var found = new List<RecurringPayment>();
+        foreach (var group in debits.GroupBy(t => CounterpartyKey.For(t)).Where(g => g.Key is not null))
+        {
+            // Several streams to one counterparty (two insurance contracts) are told apart by amount.
+            foreach (var stream in SplitByAmount(group.OrderBy(t => t.BookingDate).ToList()))
+            {
+                if (Recurring(stream, today) is { } payment) found.Add(payment);
+            }
+        }
+        return found.OrderByDescending(p => p.MonthlyCost).ToList();
+    }
+
+    private static IEnumerable<List<Transaction>> SplitByAmount(List<Transaction> bookings)
+    {
+        var streams = new List<List<Transaction>>();
+        foreach (var t in bookings)
+        {
+            var stream = streams.FirstOrDefault(s => Similar(s[^1].AmountMinor, t.AmountMinor));
+            if (stream is null) streams.Add([t]);
+            else stream.Add(t);
+        }
+        return streams;
+    }
+
+    private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today)
+    {
+        if (stream.Count < 3) return null;
+        var gaps = stream.Zip(stream.Skip(1), (a, b) => b.BookingDate.DayNumber - a.BookingDate.DayNumber).Order().ToList();
+        var median = gaps[gaps.Count / 2];
+        var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance);
+        if (match.Days == 0) return null;
+        // Most gaps must fit, a missed or doubled month aside.
+        if (gaps.Count(g => Math.Abs(g - match.Days) <= match.Tolerance) * 4 < gaps.Count * 3) return null;
+
+        var last = stream[^1];
+        var next = last.BookingDate.AddDays(match.Days);
+        // Ended: the next payment is overdue by more than half an interval.
+        if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
+        var label = stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
+        // The amount before the last change, to show a price increase.
+        var previous = stream.LastOrDefault(t => t.AmountMinor != last.AmountMinor);
+        return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
+            previous is null ? null : -previous.Amount);
+    }
+
+    private static bool Similar(long a, long b)
+    {
+        var (x, y) = (Math.Abs(a), Math.Abs(b));
+        return Math.Abs(x - y) <= Math.Max(x, y) * AmountTolerance;
+    }
+}

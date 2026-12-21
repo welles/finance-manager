@@ -22,6 +22,8 @@ public sealed record Overview(
 /// <summary>Read side of the transactions for the pages.</summary>
 public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
 {
+    public const int WithoutCategory = -1;
+
     public async Task<Overview> GetOverviewAsync(int latest = 8, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -45,11 +47,15 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     }
 
     /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose.</summary>
-    public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, int? accountId = null, CancellationToken ct = default)
+    /// <param name="categoryId">A category, or <see cref="WithoutCategory"/> for bookings without one (transfers aside).</param>
+    public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, int? accountId = null,
+        int? categoryId = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var query = Latest(db);
         if (accountId is { } id) query = query.Where(t => t.AccountId == id);
+        if (categoryId == WithoutCategory) query = query.Where(t => t.CategoryId == null && t.TransferAccountId == null);
+        else if (categoryId is { } category) query = query.Where(t => t.CategoryId == category);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
@@ -60,7 +66,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     }
 
     private static IQueryable<Transaction> Latest(AppDbContext db) =>
-        db.Transactions.AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount)
+        db.Transactions.AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category)
             .OrderByDescending(t => t.Status == TransactionStatus.Pending)
             .ThenByDescending(t => t.BookingDate)
             .ThenByDescending(t => t.Id);
