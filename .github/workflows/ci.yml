@@ -1,7 +1,7 @@
 name: CI
 
 # Every commit on main is a release: it builds the image and pushes it as ghcr.io/welles/finance-manager:sha-<short commit>
-# (and latest/main). Pull requests build and test only.
+# (and latest/main), then asks welles/nixos-config to run it. Pull requests build and test only.
 on:
   push:
     branches: [main]
@@ -67,3 +67,25 @@ jobs:
             COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # After the image of a push to main is published: welles/nixos-config sets the stack finance_manager to
+  # ghcr.io/welles/finance-manager:sha-<this commit> (its workflow update-finance-manager.yml), so the next deploy brings
+  # this version. Needs the secret NIXOS_CONFIG_DISPATCH_TOKEN: a fine-grained token for welles/nixos-config only, with
+  # "Actions: read and write" (starting a workflow; it cannot change code). Skipped without it.
+  update-nixos-config:
+    needs: [image]
+    if: ${{ !cancelled() && needs.image.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      DISPATCH_TOKEN: ${{ secrets.NIXOS_CONFIG_DISPATCH_TOKEN }}
+    steps:
+      - name: Start the image update in welles/nixos-config
+        if: env.DISPATCH_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ env.DISPATCH_TOKEN }}
+          REV: ${{ github.sha }}
+        run: gh workflow run update-finance-manager.yml --repo welles/nixos-config --ref main -f rev="$REV"
+      - name: Skipped (no token)
+        if: env.DISPATCH_TOKEN == ''
+        run: echo "::notice::NIXOS_CONFIG_DISPATCH_TOKEN is not set; welles/nixos-config is not asked to update."
