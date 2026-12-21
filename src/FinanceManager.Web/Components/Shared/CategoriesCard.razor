@@ -195,11 +195,11 @@
         _busy = true;
         try
         {
-            var result = await Categorizer.RunAsync();
+            var result = await Categorizer.RunAsync(wait: false);
             Snackbar.Add(result.Error is { } error
-                ? "Zuordnen fehlgeschlagen: " + error
+                ? (error == Categorizer.RunningError ? error : "Zuordnen fehlgeschlagen: " + error)
                 : $"{result.ByClaude + result.ByRule} Buchungen zugeordnet" + (result.Left > 0 ? $", {result.Left} offen" : ""),
-                result.Error is null ? Severity.Success : Severity.Error);
+                result.Error is null ? Severity.Success : result.Error == Categorizer.RunningError ? Severity.Info : Severity.Error);
             await LoadAsync();
         }
         // E.g. the database busy with a sync: try again later.

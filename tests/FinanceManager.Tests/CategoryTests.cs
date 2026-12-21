@@ -289,6 +289,53 @@ public sealed class CategoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Failing_throughout_is_a_setup_error_even_for_a_model_that_answered_before()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["REWE"] = "Lebensmittel";
+        await Add(_giro, -1_00, "2026-06-10", "REWE");
+        await Categorizer.RunAsync();
+
+        _claude.Unanswerable.UnionWith(["A", "B", "C", "D", "E"]);
+        foreach (var name in new[] { "A", "B", "C", "D", "E" }) await Add(_giro, -1_00, "2026-06-11", name);
+        var result = await Categorizer.RunAsync();
+
+        Assert.StartsWith("Claude gibt keine verwertbaren Antworten", result.Error);
+        Assert.Equal((0, 5), (result.Unclear, result.Left));
+    }
+
+    [Fact]
+    public async Task A_second_run_does_not_wait_for_the_first()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["REWE"] = "Lebensmittel";
+        await Add(_giro, -1_00, "2026-06-10", "REWE");
+        CategorizeResult? second = null;
+        _claude.WhileAsking = async () => second = await Categorizer.RunAsync(wait: false);
+
+        await Categorizer.RunAsync();
+
+        Assert.Equal(Categorizer.RunningError, second?.Error);
+    }
+
+    [Fact]
+    public async Task The_users_choice_stays_when_a_booking_turns_out_a_transfer()
+    {
+        await SeedAccounts();
+        var toSavings = await Add(_giro, -200_00, "2026-06-10", "Tagesgeld", iban: "DE89370400440532013000");
+        var other = await Add(_giro, -300_00, "2026-06-11", "Tagesgeld", iban: "DE89370400440532013000");
+        await Categories.SetCategoryAsync(toSavings, await Id("Sonstiges"), remember: false);
+        await Categories.SetCategoryAsync(other, null, remember: false);
+
+        await _server.Get<AccountService>().UpdateAsync(_savings.Id, null, AccountKind.Savings, "DE89 3704 0044 0532 0130 00");
+
+        Assert.Equal(("Sonstiges", CategorySource.User), await CategoryOf(toSavings));
+        Assert.Equal(((string?)null, CategorySource.User), await CategoryOf(other));
+        // Hidden while it is a transfer.
+        Assert.Empty(await _server.Get<TransactionQueries>().SearchAsync(null, 0, 10, categoryId: await Id("Sonstiges")));
+    }
+
+    [Fact]
     public async Task A_booking_that_turns_out_a_transfer_loses_its_category()
     {
         await SeedAccounts();
@@ -379,13 +426,13 @@ public sealed class CategoryTests : IAsyncDisposable
     }
 
     [Fact]
-    public void Answers_for_unknown_ids_and_names_are_dropped()
+    public void Answers_for_ids_not_asked_are_dropped_and_unknown_names_left_to_the_categorizer()
     {
         ClassificationItem[] items = [new(1, -1m, "A", null, null), new(2, -1m, "B", null, null)];
         var parsed = ClaudeCategoryClassifier.Parse(
-            """{"results":[{"id":1,"category":"Lebensmittel"},{"id":2,"category":"Erfunden"},{"id":3,"category":"Lebensmittel"},{"id":2,"category":"?"}]}""",
-            items, ["Lebensmittel"]);
-        Assert.Equal(new Dictionary<int, string> { [1] = "Lebensmittel", [2] = "?" }, parsed);
+            """{"results":[{"id":1,"category":"Lebensmittel"},{"id":2,"category":"Erfunden"},{"id":3,"category":"Lebensmittel"}]}""",
+            items);
+        Assert.Equal(new Dictionary<int, string> { [1] = "Lebensmittel", [2] = "Erfunden" }, parsed);
 
         var schema = System.Text.Json.JsonSerializer.Serialize(ClaudeCategoryClassifier.Schema(["Lebensmittel", "Wohnen"]));
         Assert.Contains("\"enum\":[\"Lebensmittel\",\"Wohnen\",\"?\"]", schema);

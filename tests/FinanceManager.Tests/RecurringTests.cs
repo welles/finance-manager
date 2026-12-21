@@ -54,6 +54,11 @@ public sealed class RecurringTests : IAsyncDisposable
         Assert.Contains(found, p => p.Label == "Haftpflicht AG" && p.Interval == Interval.Yearly && p.MonthlyCost == 5m);
         Assert.Contains(found, p => p.Label == "ADAC" && p.Interval == Interval.Yearly && p.NextDate == new DateOnly(2026, 9, 1));
         Assert.DoesNotContain(found, p => p.Label == "Einmalig");
+
+        // A prepaid tariff every 28 days: 13 payments a year.
+        var prepaid = RecurringPayments.Find(new[] { "2026-03-02", "2026-03-30", "2026-04-27", "2026-05-25", "2026-06-22" }
+            .Take(4).Select(d => T("Prepaid", -10_00, d)), today).Single();
+        Assert.Equal((Interval.FourWeekly, 130m, new DateOnly(2026, 6, 22)), (prepaid.Interval, prepaid.YearlyCost, prepaid.NextDate));
         Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Quarterly && p.LastAmount == 100m);
         Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Monthly && p.LastAmount == 20m);
     }

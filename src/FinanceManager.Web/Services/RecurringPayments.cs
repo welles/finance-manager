@@ -5,6 +5,8 @@ namespace FinanceManager.Web.Services;
 
 public enum Interval
 {
+    /// <summary>Every 28 days (prepaid tariffs): 13 times a year.</summary>
+    FourWeekly,
     Monthly,
     Quarterly,
     HalfYearly,
@@ -25,7 +27,7 @@ public sealed record RecurringPayment(
     /// <summary>What it costs a year at the last amount.</summary>
     public decimal YearlyCost => LastAmount * Interval switch
     {
-        Interval.Monthly => 12, Interval.Quarterly => 4, Interval.HalfYearly => 2, _ => 1,
+        Interval.FourWeekly => 13, Interval.Monthly => 12, Interval.Quarterly => 4, Interval.HalfYearly => 2, _ => 1,
     };
 
     public decimal MonthlyCost => YearlyCost / 12;
@@ -39,7 +41,8 @@ public sealed record RecurringPayment(
 public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
 {
     private static readonly (Interval Interval, int Days, int Tolerance)[] Intervals =
-        [(Interval.Monthly, 30, 5), (Interval.Quarterly, 91, 10), (Interval.HalfYearly, 182, 15), (Interval.Yearly, 365, 20)];
+        // Four-weekly first: its exact 28 days also lie within the monthly tolerance.
+        [(Interval.FourWeekly, 28, 1), (Interval.Monthly, 30, 5), (Interval.Quarterly, 91, 10), (Interval.HalfYearly, 182, 15), (Interval.Yearly, 365, 20)];
 
     /// <summary>Amounts may vary this much around their median (electricity installments, price increases).</summary>
     private const decimal AmountTolerance = 0.25m;

@@ -15,7 +15,7 @@ else if (_payments.Count == 0)
 {
     <MudText Class="mud-text-secondary">
         Noch keine regelmäßigen Zahlungen erkannt. Dafür braucht es mindestens drei Zahlungen (bei jährlichen zwei) an
-        dieselbe Gegenpartei in festen Abständen (monatlich, vierteljährlich, halbjährlich oder jährlich).
+        dieselbe Gegenpartei in festen Abständen (alle vier Wochen, monatlich, vierteljährlich, halbjährlich oder jährlich).
     </MudText>
 }
 else
@@ -68,6 +68,7 @@ else
 
     private static string Name(Interval interval) => interval switch
     {
+        Interval.FourWeekly => "alle vier Wochen",
         Interval.Monthly => "monatlich",
         Interval.Quarterly => "vierteljährlich",
         Interval.HalfYearly => "halbjährlich",
