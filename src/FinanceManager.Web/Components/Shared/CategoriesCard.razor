@@ -144,6 +144,13 @@
         {
             Snackbar.Add(e.Message.Split(" (Parameter")[0], Severity.Error);
         }
+        // Deleted in another tab, or the same name added there at the same moment.
+        catch (Exception e) when (e is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            Snackbar.Add("Speichern fehlgeschlagen: die Kategorie wurde inzwischen geändert.", Severity.Error);
+            _editing = null;
+            await LoadAsync();
+        }
         finally
         {
             _busy = false;

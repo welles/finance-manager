@@ -81,9 +81,11 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
     public async Task DeleteCategoryAsync(int id, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await db.Transactions.Where(t => t.CategoryId == id && t.CategorySource != CategorySource.User)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, (int?)null).SetProperty(t => t.CategorySource, CategorySource.None), ct);
+        // Delete first (the foreign key empties the bookings' category), then reopen what was sorted automatically:
+        // a Claude answer written in between cannot slip through.
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+        await db.Transactions.Where(t => t.CategoryId == null && (t.CategorySource == CategorySource.Ai || t.CategorySource == CategorySource.Rule))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None), ct);
         Changed?.Invoke();
     }
 

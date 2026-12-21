@@ -7,6 +7,10 @@ using Microsoft.Extensions.Options;
 
 namespace FinanceManager.Web.Services;
 
+/// <summary>The request went through, but the answer for this batch is no use (declined, cut off, not the JSON asked
+/// for).</summary>
+public sealed class ClassifierAnswerException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>One booking as Claude sees it: no IBAN, no account, no date beyond what the purpose says.</summary>
 public sealed record ClassificationItem(int Id, decimal Amount, string? Counterparty, string? Purpose, string? BankCode);
 
@@ -63,10 +67,18 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
         }, ct);
 
         // Problems with this batch's content: the categorizer splits the batch and tries again.
-        if (response.StopReason == "refusal") throw new InvalidOperationException("Claude declined the request.");
-        if (response.StopReason == "max_tokens") throw new InvalidOperationException("Claude's answer was cut off.");
+        if (response.StopReason == "refusal") throw new ClassifierAnswerException("Claude declined the request.");
+        if (response.StopReason == "max_tokens") throw new ClassifierAnswerException("Claude's answer was cut off.");
         var text = string.Concat(response.Content.Select(b => b.TryPickText(out var t) ? t.Text : ""));
-        var result = Parse(text, items, names);
+        Dictionary<int, string> result;
+        try
+        {
+            result = Parse(text, items, names);
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new ClassifierAnswerException("Claude's answer is not the expected JSON.", e);
+        }
         log.LogInformation("Claude sorted {Count} bookings ({Input} input, {Output} output tokens)",
             result.Count, response.Usage.InputTokens, response.Usage.OutputTokens);
         return result;

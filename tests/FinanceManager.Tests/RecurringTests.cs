@@ -59,6 +59,25 @@ public sealed class RecurringTests : IAsyncDisposable
     }
 
     [Fact]
+    public void Equal_amounts_by_chance_at_a_shop_are_no_fixed_costs()
+    {
+        var today = new DateOnly(2026, 6, 15);
+        var bookings = new List<Transaction>();
+        // Irregular purchases of all different amounts, except two of 3,50 € a year apart.
+        bookings.Add(T("Bäcker", -3_50, "2025-05-10"));
+        var day = new DateOnly(2025, 5, 13);
+        for (var i = 0; i < 24; i++)
+        {
+            var cents = 290 + i * 37 % 130; // all different, around 3,50 €
+            bookings.Add(T("Bäcker", -(cents == 350 ? 351 : cents), day.ToString("yyyy-MM-dd")));
+            day = day.AddDays(5 + i % 7 * 3);
+        }
+        bookings.Add(T("Bäcker", -3_50, "2026-05-20"));
+
+        Assert.DoesNotContain(RecurringPayments.Find(bookings, today), p => p.Label == "Bäcker");
+    }
+
+    [Fact]
     public void Price_increase_only_for_a_recent_change_from_a_stable_price()
     {
         var today = new DateOnly(2026, 6, 15);

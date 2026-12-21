@@ -43,25 +43,39 @@ public sealed class Categorizer(
                     .Select(t => new ClassificationItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName, t.RemittanceInformation, t.BankTransactionCode))
                     .ToListAsync(ct);
                 var batches = new Stack<ClassificationItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
+                var retried = new HashSet<int>();
+                var failed = new List<int>();
+                var answered = false;
                 while (infos.Count > 0 && batches.TryPop(out var batch))
                 {
-                    IReadOnlyDictionary<int, string> answers;
+                    Dictionary<int, string> answers;
                     try
                     {
-                        answers = await classifier.ClassifyAsync(infos, batch, ct);
+                        answers = new(await classifier.ClassifyAsync(infos, batch, ct));
+                        answered = true;
                     }
-                    catch (Exception e) when (IsAboutTheContent(e))
+                    catch (ClassifierAnswerException e)
                     {
                         // A refusal, a cut-off or unreadable answer: the same batch would fail every run and hold up
-                        // everything behind it. Halves are tried again; a single booking that still fails is unclear.
+                        // everything behind it. Halves are tried again; single bookings that still fail are unclear,
+                        // unless nothing works at all (see below).
                         log.LogWarning(e, "Claude could not sort a batch of {Count} bookings", batch.Length);
                         if (batch.Length > 1)
                         {
                             batches.Push(batch[(batch.Length / 2)..]);
                             batches.Push(batch[..(batch.Length / 2)]);
-                            continue;
                         }
-                        answers = new Dictionary<int, string> { [batch[0].Id] = ICategoryClassifier.Unclear };
+                        else
+                        {
+                            failed.Add(batch[0].Id);
+                            // Not one usable answer yet: the setup is wrong (model, limits), not these bookings.
+                            if (!answered && failed.Count >= MaxFailuresWithoutAnswer)
+                            {
+                                error = "Claude gibt keine verwertbaren Antworten: " + e.Message;
+                                break;
+                            }
+                        }
+                        continue;
                     }
                     catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
                     {
@@ -70,19 +84,21 @@ public sealed class Categorizer(
                         error = e.Message;
                         break;
                     }
+                    // Left out of the answer: asked once more in this run, then unclear (else asked at every sync).
+                    var again = batch.Where(i => !answers.ContainsKey(i.Id) && retried.Add(i.Id)).ToArray();
+                    if (again.Length > 0) batches.Push(again);
+                    foreach (var i in batch.Where(i => !answers.ContainsKey(i.Id) && !again.Contains(i))) answers[i.Id] = ICategoryClassifier.Unclear;
+
                     // Categories as they are now: one may have been renamed or deleted during the request.
                     var byName = await db.Categories.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, ct);
                     foreach (var (id, name) in answers)
                     {
-                        // Written only where the booking is still open: not chosen by the user, no transfer meanwhile.
-                        var still = db.Transactions.Where(t => t.Id == id && t.CategorySource == CategorySource.None && t.TransferAccountId == null);
-                        if (name == ICategoryClassifier.Unclear)
-                            unclear += await still.ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.Unclear), ct);
+                        if (name == ICategoryClassifier.Unclear) unclear += await MarkUnclearAsync(db, id, ct);
                         else if (byName.TryGetValue(name, out var category))
                         {
                             try
                             {
-                                byClaude += await still.ExecuteUpdateAsync(
+                                byClaude += await Still(db, id).ExecuteUpdateAsync(
                                     s => s.SetProperty(t => t.CategoryId, category).SetProperty(t => t.CategorySource, CategorySource.Ai), ct);
                             }
                             catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19)
@@ -92,6 +108,14 @@ public sealed class Categorizer(
                         }
                         // A name that no longer exists: asked again next run.
                     }
+                }
+                if (answered)
+                {
+                    foreach (var id in failed) unclear += await MarkUnclearAsync(db, id, ct);
+                }
+                else if (failed.Count > 0)
+                {
+                    error ??= "Claude gibt keine verwertbaren Antworten.";
                 }
             }
             var left = await Open(db).CountAsync(ct);
@@ -108,10 +132,15 @@ public sealed class Categorizer(
         }
     }
 
-    /// <summary>The request went through, but Claude's answer for this batch is no use (see
-    /// <see cref="ClaudeCategoryClassifier"/>); anything else is a problem of the connection or the account.</summary>
-    private static bool IsAboutTheContent(Exception e) =>
-        e is InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException;
+    /// <summary>Single bookings Claude could not answer before the run counts as failing for its setup.</summary>
+    private const int MaxFailuresWithoutAnswer = 3;
+
+    /// <summary>Written only where the booking is still open: not chosen by the user, no transfer meanwhile.</summary>
+    private static IQueryable<Transaction> Still(AppDbContext db, int id) =>
+        db.Transactions.Where(t => t.Id == id && t.CategorySource == CategorySource.None && t.TransferAccountId == null);
+
+    private static Task<int> MarkUnclearAsync(AppDbContext db, int id, CancellationToken ct) =>
+        Still(db, id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.Unclear), ct);
 
     private static IQueryable<Transaction> Open(AppDbContext db) =>
         db.Transactions.Where(t => t.CategorySource == CategorySource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked);

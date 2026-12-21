@@ -28,7 +28,7 @@ public sealed class FakeClassifier : ICategoryClassifier
         Requests.Add(items);
         if (FailWith is not null) throw FailWith;
         if (items.Any(i => i.Counterparty is not null && Unanswerable.Contains(i.Counterparty)))
-            throw new InvalidOperationException("Claude declined the request.");
+            throw new ClassifierAnswerException("Claude declined the request.");
         if (WhileAsking is { } whileAsking) { WhileAsking = null; whileAsking().GetAwaiter().GetResult(); }
         IReadOnlyDictionary<int, string> result = items
             .Where(i => i.Counterparty is not null && ByCounterparty.ContainsKey(i.Counterparty))
@@ -61,6 +61,33 @@ public sealed class CategoryTests : IAsyncDisposable
         Assert.Equal("Wohnen", categories[0].Name);
         await Categories.SeedAsync();
         Assert.Equal(CategoryService.Defaults.Length, (await Categories.GetCategoriesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Bookings_left_out_of_the_answer_are_asked_once_more_then_unclear()
+    {
+        await SeedAccounts();
+        var skipped = await Add(_giro, -2_00, "2026-06-13", "Niemand kennt mich");
+
+        var result = await Categorizer.RunAsync();
+
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.Equal((1, 0), (result.Unclear, result.Left));
+        Assert.Equal(((string?)null, CategorySource.Unclear), await CategoryOf(skipped));
+    }
+
+    [Fact]
+    public async Task No_usable_answer_at_all_is_a_setup_error_and_keeps_the_bookings_open()
+    {
+        await SeedAccounts();
+        _claude.Unanswerable.UnionWith(["A", "B", "C", "D", "E"]);
+        foreach (var name in new[] { "A", "B", "C", "D", "E" }) await Add(_giro, -1_00, "2026-06-10", name);
+
+        var result = await Categorizer.RunAsync();
+
+        Assert.StartsWith("Claude gibt keine verwertbaren Antworten", result.Error);
+        Assert.Equal((0, 5), (result.Unclear, result.Left));
+        Assert.True(_claude.Requests.Count <= 6, $"{_claude.Requests.Count} requests");
     }
 
     [Fact]
@@ -133,7 +160,7 @@ public sealed class CategoryTests : IAsyncDisposable
 
         await Categorizer.RunAsync();
 
-        var item = Assert.Single(Assert.Single(_claude.Requests));
+        var item = Assert.Single(_claude.Requests[0]);
         Assert.Equal(("REWE", "Einkauf", -12.34m), (item.Counterparty, item.Purpose, item.Amount));
         var prompt = ClaudeCategoryClassifier.Prompt([new("Lebensmittel", null)], [item]);
         Assert.DoesNotContain("DE02", prompt);
@@ -313,7 +340,7 @@ public sealed class CategoryTests : IAsyncDisposable
 
         var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/transactions"));
         Assert.Contains("Lebensmittel", html);
-        Assert.Contains("Ohne Kategorie", html);
+        Assert.Contains("Unklar", html); // left out by Claude twice
         var settings = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/settings"));
         Assert.Contains("Kategorien", settings);
         Assert.Contains("Restaurant & Café", settings);
