@@ -59,3 +59,8 @@ html, body {
 .fm-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
 .fm-amount-in { color: var(--mud-palette-success); }
 .fm-figure { font-variant-numeric: tabular-nums; }
+
+/* Messages not yet seen on the notifications page */
+.fm-unread {
+  border-left: 3px solid var(--mud-palette-primary);
+}

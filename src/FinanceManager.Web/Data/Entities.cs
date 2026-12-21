@@ -19,6 +19,9 @@ public sealed class BankConnection
     public DateTimeOffset? LastSyncAt { get; set; }
     public string? LastSyncError { get; set; }
 
+    /// <summary>Start of the current run of failed syncs; null after a successful one.</summary>
+    public DateTimeOffset? FailingSince { get; set; }
+
     public List<Account> Accounts { get; set; } = [];
 }
 
@@ -98,4 +101,55 @@ public enum TransactionStatus
 {
     Booked,
     Pending,
+}
+
+/// <summary>A browser (usually the installed PWA on a phone) that receives Web Push notifications.</summary>
+public sealed class PushSubscription
+{
+    public int Id { get; set; }
+
+    /// <summary>URL of the browser vendor's push service for this browser.</summary>
+    public required string Endpoint { get; set; }
+
+    /// <summary>The browser's P-256 public key (uncompressed point, base64url).</summary>
+    public required string P256dh { get; set; }
+
+    /// <summary>The browser's authentication secret (base64url).</summary>
+    public required string Auth { get; set; }
+
+    /// <summary>Readable device description, e.g. "Chrome auf Android".</summary>
+    public required string Device { get; set; }
+
+    /// <summary>Origin of the app when the browser subscribed; the contact (<c>sub</c>) in the VAPID token.</summary>
+    public required string Origin { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public DateTimeOffset? LastSuccessAt { get; set; }
+    public string? LastError { get; set; }
+}
+
+/// <summary>A message to the user: sent as push and kept in the app.</summary>
+public sealed class Notification
+{
+    public int Id { get; set; }
+
+    /// <summary>What the message is about; a message whose key exists already is not sent again.</summary>
+    public string? Key { get; set; }
+
+    public required string Title { get; set; }
+    public required string Body { get; set; }
+
+    /// <summary>Page of the app the message leads to, relative to the root.</summary>
+    public string? Url { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ReadAt { get; set; }
+}
+
+/// <summary>Values the app generates and keeps itself, such as its VAPID key.</summary>
+public sealed class AppSetting
+{
+    public required string Key { get; set; }
+    public required string Value { get; set; }
 }

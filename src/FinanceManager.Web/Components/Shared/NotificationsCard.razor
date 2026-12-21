@@ -1,0 +1,182 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Notifications
+@inject NotificationService Notifications
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject ISnackbar Snackbar
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.NotificationsActive" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Benachrichtigungen</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Push auf Handy und Desktop</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.body2">
+                Erinnert, bevor der Kontozugriff abläuft und wenn der Abruf dauerhaft fehlschlägt. Alle Mitteilungen
+                stehen auch unter <MudLink Href="notifications" Typo="Typo.body2">Mitteilungen</MudLink>.
+            </MudText>
+            @if (_state is null)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Prüfe dieses Gerät …</MudText>
+            }
+            else if (!_state.Supported)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    Dieser Browser kann keine Push-Benachrichtigungen empfangen. Auf iPhone und iPad geht das nur in der
+                    App vom Home-Bildschirm (Teilen → „Zum Home-Bildschirm“).
+                </MudAlert>
+            }
+            else if (_state.Permission == "denied")
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    Benachrichtigungen sind für diese Seite blockiert. Erlaube sie in den Website-Einstellungen des
+                    Browsers (bei der installierten App: App-Info → Benachrichtigungen).
+                </MudAlert>
+            }
+            else if (CurrentId is not null)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center">
+                    <MudChip T="string" Color="Color.Success" Size="Size.Small" Variant="Variant.Outlined">Aktiv auf diesem Gerät</MudChip>
+                </MudStack>
+            }
+            @if (_devices.Count > 0)
+            {
+                <MudText Typo="Typo.subtitle2" Class="mt-2">Geräte</MudText>
+                <MudList T="string" Dense="true" Padding="false">
+                    @foreach (var device in _devices)
+                    {
+                        <MudListItem T="string">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.body2">@device.Device@(device.Id == CurrentId ? " (dieses Gerät)" : "")</MudText>
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Zuletzt geöffnet @Local(device.LastSeenAt).ToString("d. MMMM yyyy", Culture)</MudText>
+                                    @if (device.LastError is not null)
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Error">Letzte Zustellung fehlgeschlagen: @device.LastError</MudText>
+                                    }
+                                </MudStack>
+                                @if (device.Id != CurrentId)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="Gerät entfernen"
+                                                   OnClick="() => Remove(device)" Disabled="_busy" />
+                                }
+                            </MudStack>
+                        </MudListItem>
+                    }
+                </MudList>
+            }
+        </MudStack>
+    </MudCardContent>
+    @if (_state is { Supported: true } && _state.Permission != "denied")
+    {
+        <MudCardActions Class="flex-wrap gap-2 px-4 pb-4">
+            @if (CurrentId is { } id)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send" Disabled="_busy" OnClick="() => Test(id)">Test senden</MudButton>
+                <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="Disable">Auf diesem Gerät deaktivieren</MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="Enable">Auf diesem Gerät aktivieren</MudButton>
+            }
+        </MudCardActions>
+    }
+</MudCard>
+
+@code {
+    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
+    private BrowserPushState? _state;
+    private List<PushSubscription> _devices = [];
+    private bool _busy;
+
+    /// <summary>This browser's entry among the devices.</summary>
+    private int? CurrentId => _state?.Subscription is { } s ? _devices.FirstOrDefault(d => d.Endpoint == s.Endpoint)?.Id : null;
+
+    protected override async Task OnInitializedAsync() => _devices = await Notifications.GetSubscriptionsAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _state = await PushInterop.GetStateAsync(JS);
+            await PushInterop.RegisterAsync(Notifications, _state, PushInterop.Origin(Navigation));
+        }
+        catch (JSException e)
+        {
+            _state = new BrowserPushState(false, false, null, null, null);
+            Snackbar.Add("Push nicht verfügbar: " + e.Message, Severity.Warning);
+        }
+        _devices = await Notifications.GetSubscriptionsAsync();
+        StateHasChanged();
+    }
+
+    private async Task Enable()
+    {
+        _busy = true;
+        try
+        {
+            _state = await PushInterop.SubscribeAsync(JS, await Notifications.GetPublicKeyAsync());
+            if (_state.Permission != "granted")
+            {
+                Snackbar.Add("Ohne Erlaubnis keine Benachrichtigungen", Severity.Warning);
+                return;
+            }
+            var id = await PushInterop.RegisterAsync(Notifications, _state, PushInterop.Origin(Navigation));
+            _devices = await Notifications.GetSubscriptionsAsync();
+            if (id is { } subscription) await Test(subscription);
+        }
+        catch (JSException e)
+        {
+            Snackbar.Add("Aktivieren fehlgeschlagen: " + e.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Disable()
+    {
+        _busy = true;
+        try
+        {
+            var endpoint = await PushInterop.UnsubscribeAsync(JS) ?? _state?.Subscription?.Endpoint;
+            if (endpoint is not null) await Notifications.UnsubscribeAsync(endpoint);
+            _state = _state! with { Subscription = null };
+            _devices = await Notifications.GetSubscriptionsAsync();
+            Snackbar.Add("Benachrichtigungen auf diesem Gerät deaktiviert", Severity.Success);
+        }
+        catch (JSException e)
+        {
+            Snackbar.Add("Deaktivieren fehlgeschlagen: " + e.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Test(int id)
+    {
+        var result = await Notifications.SendTestAsync(id);
+        if (result.Outcome == PushOutcome.Delivered) Snackbar.Add("Testnachricht gesendet", Severity.Success);
+        else Snackbar.Add("Senden fehlgeschlagen: " + result.Error, Severity.Error);
+        _devices = await Notifications.GetSubscriptionsAsync();
+    }
+
+    private async Task Remove(PushSubscription device)
+    {
+        await Notifications.RemoveSubscriptionAsync(device.Id);
+        _devices = await Notifications.GetSubscriptionsAsync();
+    }
+
+    private DateTimeOffset Local(DateTimeOffset value) => TimeZoneInfo.ConvertTime(value, Time.LocalTimeZone);
+}

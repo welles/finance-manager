@@ -75,6 +75,7 @@ public sealed class SyncService(
             }
             connection.LastSyncAt = now;
             connection.LastSyncError = null;
+            connection.FailingSince = null;
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             log.LogInformation("Sync done: {Added} new, {Updated} updated, {Pending} pending", added, updated, pending);
@@ -88,6 +89,7 @@ public sealed class SyncService(
             db.ChangeTracker.Clear();
             var stored = await db.Connections.SingleAsync(c => c.Id == connection.Id, ct);
             stored.LastSyncError = Describe(e);
+            stored.FailingSince ??= now;
             if (e is EnableBankingException { SessionGone: true }) stored.Status = ConnectionStatus.Expired;
             await db.SaveChangesAsync(ct);
             return new SyncResult(true, 0, 0, 0, stored.LastSyncError);
