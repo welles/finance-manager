@@ -54,6 +54,9 @@
     private readonly List<Transaction> _transactions = [];
     private string? _search;
     private bool _hasMore;
+
+    /// <summary>Search to start with (links from alerts: /transactions?q=REWE).</summary>
+    [SupplyParameterFromQuery(Name = "q")] private string? Query { get; set; }
     private List<Account> _accounts = [];
     private int? _accountId;
     private List<Category> _categories = [];
@@ -61,6 +64,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _search = Query;
         _accounts = await Accounts.GetAccountsAsync();
         _categories = await Categories.GetCategoriesAsync();
         await Reload();

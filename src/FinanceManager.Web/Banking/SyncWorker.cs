@@ -11,6 +11,7 @@ public sealed class SyncWorker(
     SyncService sync,
     SyncTrigger trigger,
     ReminderService reminders,
+    AlertService alerts,
     FinanceManager.Web.Services.Categorizer categorizer,
     IDbContextFactory<AppDbContext> dbFactory,
     IOptions<SyncOptions> options,
@@ -28,6 +29,8 @@ public sealed class SyncWorker(
             // Reminders first: they are quick, sorting the history with Claude may take minutes.
             await CheckRemindersAsync(stoppingToken);
             var syncRequested = await CategorizeAsync(stoppingToken);
+            // After sorting: budget alerts need the categories of the new bookings.
+            await CheckAlertsAsync(stoppingToken);
             var delay = syncRequested ? TimeSpan.Zero : await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
@@ -87,6 +90,18 @@ public sealed class SyncWorker(
     }
 
     private static readonly TimeSpan CategorizeTimeLimit = TimeSpan.FromMinutes(15);
+
+    private async Task CheckAlertsAsync(CancellationToken ct)
+    {
+        try
+        {
+            await alerts.CheckAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Checking the alerts failed");
+        }
+    }
 
     private async Task CheckRemindersAsync(CancellationToken ct)
     {

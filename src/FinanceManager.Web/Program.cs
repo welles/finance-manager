@@ -39,6 +39,7 @@ builder.Services.AddHttpClient(WebPushClient.Name, c => c.Timeout = TimeSpan.Fro
 builder.Services.AddSingleton<WebPushClient>();
 builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddSingleton<ReminderService>();
+builder.Services.AddSingleton<AlertService>();
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>

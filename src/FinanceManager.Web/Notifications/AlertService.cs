@@ -1,0 +1,177 @@
+using System.Globalization;
+using FinanceManager.Web.Components.Shared;
+using FinanceManager.Web.Data;
+using FinanceManager.Web.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Notifications;
+
+public enum AlertKind
+{
+    /// <summary>A debit well above what usually goes to that counterparty, or a large one to a new counterparty.</summary>
+    Unusual,
+
+    /// <summary>A monthly budget 80 % or fully used.</summary>
+    Budget,
+
+    /// <summary>A recurring payment that got more expensive.</summary>
+    PriceIncrease,
+
+    /// <summary>The same amount debited twice by the same counterparty within a few days.</summary>
+    Duplicate,
+}
+
+/// <summary>Watches the bookings and sends a push for what deserves a look. Runs after every sync (once the new bookings
+/// are categorised). Only new bookings count: booked in the last <see cref="RecentDays"/> days and fetched in the last
+/// <see cref="NewWithin"/>, so neither the first sync of two years nor an update floods the phone. Each alert once
+/// (<see cref="Notification.Key"/>).</summary>
+public sealed class AlertService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    NotificationService notifications,
+    RecurringPayments recurring,
+    TimeProvider time)
+{
+    internal const int RecentDays = 14;
+    internal static readonly TimeSpan NewWithin = TimeSpan.FromDays(3);
+
+    /// <summary>Unusual: at least twice the usual amount and at least this much more (no alert for 3 € instead of 1 €).</summary>
+    internal const long UnusualExtraMinor = 50_00;
+
+    /// <summary>A first payment to a counterparty from this amount on.</summary>
+    internal const long LargeNewMinor = 500_00;
+
+    /// <summary>Duplicates below this are likely two coffees.</summary>
+    internal const long DuplicateMinMinor = 20_00;
+
+    internal const int DuplicateWindowDays = 3;
+
+    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
+
+    public async Task CheckAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var enabled = await AlertSettings.GetAsync(db, ct);
+        if (enabled.Count == 0) return;
+
+        var now = time.GetUtcNow();
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, time.LocalTimeZone).DateTime);
+        var newSince = now - NewWithin;
+        var recentFrom = today.AddDays(-RecentDays);
+        var historyFrom = recentFrom.AddDays(-365);
+
+        // Debits of the last year and a bit; the new ones among them are what alerts look at.
+        var debits = await db.Transactions.AsNoTracking()
+            .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= historyFrom)
+            .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban))
+            .ToListAsync(ct);
+        var fresh = debits.Where(d => d.BookingDate >= recentFrom && d.ImportedAt >= newSince).ToList();
+
+        if (enabled.Contains(AlertKind.Unusual)) await UnusualAsync(debits, fresh, ct);
+        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(debits, fresh, ct);
+        if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, ct);
+        if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, recentFrom, ct);
+    }
+
+    private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban)
+    {
+        public string? Key => CounterpartyKey.For(Name, Iban);
+        public string Label => Name ?? Iban ?? "Unbekannt";
+    }
+
+    private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, CancellationToken ct)
+    {
+        var byKey = debits.Where(d => d.Key is not null).ToLookup(d => d.Key!);
+        foreach (var d in fresh.Where(d => d.Key is not null))
+        {
+            var before = byKey[d.Key!].Where(h => h.Id != d.Id && h.BookingDate < d.BookingDate && h.BookingDate >= d.BookingDate.AddDays(-365))
+                .Select(h => h.Minor).Order().ToList();
+            if (before.Count >= 3)
+            {
+                var usual = before[before.Count / 2];
+                if (d.Minor < 2 * usual || d.Minor - usual < UnusualExtraMinor) continue;
+                await notifications.NotifyAsync($"unusual:{d.Id}", "Ungewöhnliche Ausgabe",
+                    $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, sonst meist um {Money(usual)}.", Search(d.Label), ct);
+            }
+            else if (before.Count == 0 && d.Minor >= LargeNewMinor)
+            {
+                await notifications.NotifyAsync($"unusual:{d.Id}", "Große Ausgabe",
+                    $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, zum ersten Mal an diese Gegenpartei.", Search(d.Label), ct);
+            }
+        }
+    }
+
+    private async Task DuplicatesAsync(List<Debit> debits, List<Debit> fresh, CancellationToken ct)
+    {
+        foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
+        {
+            var twin = debits.FirstOrDefault(o => o.Id != d.Id && o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
+                && Math.Abs(o.BookingDate.DayNumber - d.BookingDate.DayNumber) <= DuplicateWindowDays);
+            if (twin is null) continue;
+            // One alert per pair, whichever of the two is checked.
+            var (first, second) = twin.Id < d.Id ? (twin, d) : (d, twin);
+            await notifications.NotifyAsync($"duplicate:{first.Id}:{second.Id}", "Doppelte Abbuchung?",
+                $"2 × {Money(d.Minor)} an {d.Label} am {Day(first.BookingDate)} und {Day(second.BookingDate)}. Bitte prüfen.", Search(d.Label), ct);
+        }
+    }
+
+    private async Task BudgetsAsync(AppDbContext db, DateOnly today, CancellationToken ct)
+    {
+        var month = new DateOnly(today.Year, today.Month, 1);
+        var budgets = await db.Categories.AsNoTracking().Where(c => c.BudgetMinor > 0).ToListAsync(ct);
+        foreach (var category in budgets)
+        {
+            var spent = -await db.Transactions
+                .Where(t => t.CategoryId == category.Id && t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < month.AddMonths(1))
+                .SumAsync(t => t.AmountMinor, ct);
+            var budget = category.BudgetMinor!.Value;
+            var share = spent * 100 / budget;
+            var monthName = month.ToString("MMMM", Culture);
+            if (share >= 100)
+                await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:100", $"Budget überschritten: {category.Name}",
+                    $"{Money(spent)} von {Money(budget)} im {monthName}, {Money(spent - budget)} darüber.", "/", ct);
+            else if (share >= 80 && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
+                await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:80", $"Budget fast ausgeschöpft: {category.Name}",
+                    $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
+        }
+    }
+
+    private async Task PricesAsync(List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
+    {
+        var freshKeys = fresh.Select(d => d.Key).ToHashSet();
+        foreach (var p in (await recurring.FindAsync(ct)).Where(p => p.Increased && p.LastDate >= recentFrom))
+        {
+            // Only when the new price came with this sync.
+            if (!freshKeys.Contains(CounterpartyKey.For(p.Label, null))) continue;
+            await notifications.NotifyAsync($"price:{CounterpartyKey.For(p.Label, null)}:{p.LastDate:yyyy-MM-dd}", "Preiserhöhung",
+                $"{p.Label} kostet jetzt {Format.Money(p.LastAmount)} statt {Format.Money(p.PreviousAmount!.Value)}.", "/recurring", ct);
+        }
+    }
+
+    private static string Money(long minor) => Format.Money(minor / 100m);
+
+    private static string Day(DateOnly date) => date.ToString("d. MMMM", Culture);
+
+    private static string Search(string text) => "/transactions?q=" + Uri.EscapeDataString(text);
+}
+
+/// <summary>Which alerts are on (all by default), kept in the settings table.</summary>
+public static class AlertSettings
+{
+    private static string Key(AlertKind kind) => "alert-off:" + kind;
+
+    public static async Task<HashSet<AlertKind>> GetAsync(AppDbContext db, CancellationToken ct = default)
+    {
+        var off = await db.Settings.AsNoTracking().Where(s => s.Key.StartsWith("alert-off:")).Select(s => s.Key).ToListAsync(ct);
+        return Enum.GetValues<AlertKind>().Where(k => !off.Contains(Key(k))).ToHashSet();
+    }
+
+    public static async Task SetAsync(AppDbContext db, AlertKind kind, bool on, CancellationToken ct = default)
+    {
+        await db.Settings.Where(s => s.Key == Key(kind)).ExecuteDeleteAsync(ct);
+        if (!on)
+        {
+            db.Settings.Add(new AppSetting { Key = Key(kind), Value = "1" });
+            await db.SaveChangesAsync(ct);
+        }
+    }
+}

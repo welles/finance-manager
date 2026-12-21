@@ -41,8 +41,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       (refunds subtracted, 3-month average); monthly budgets per category as meters; 12-month income vs expenses.
       Charts are plain HTML/SVG (labels keep their size on phones), with hover/focus tooltips, a table view each and
       selected dark colours; transfers between own accounts are left out everywhere
-- [ ] **Phase 5 – Monitoring and assistant**: push alerts (unusual transactions, budgets, price increases, duplicate
-      debits), monthly report, chat with tool use over the data
+- [ ] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
+      settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
+      duplicate debits); still open:
+      monthly report, chat with tool use over the data
 
 Privacy: transaction data stays on the server; Claude only gets what a task needs (purpose, amount, counterparty), with
 IBANs shortened. Push messages pass the browser vendor's push service (FCM for Chrome on Android) end-to-end
