@@ -61,7 +61,15 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Ap
     await db.Database.MigrateAsync();
 }
 // Transfers of transactions stored before their detection existed (or before an account changed) are linked at once.
-await app.Services.GetRequiredService<FinanceManager.Web.Services.TransferDetector>().DetectAsync();
+try
+{
+    await app.Services.GetRequiredService<FinanceManager.Web.Services.TransferDetector>().DetectAsync();
+}
+catch (Exception e)
+{
+    // Derived data: the next sync links them again; no reason to keep the app from starting.
+    app.Logger.LogError(e, "Linking the transfers at startup failed");
+}
 
 app.UseForwardedHeaders();
 app.UseRequestLocalization("de-DE");

@@ -14,9 +14,9 @@ namespace FinanceManager.Web.Services;
 /// IBAN.</item>
 /// <item>Pairs, for the Tagesgeld that C24 gives without IBAN: a debit on one own account and a credit of the same
 /// amount on another within <see cref="PairWindowDays"/> days, the closest dates first, each transaction in one pair
-/// at most. Only where a missing IBAN explains why rule 1 did not find it: one side already points to the other
-/// account, or one of the two accounts has no IBAN we know. A side naming a foreign IBAN although its partner's IBAN
-/// is known is a payment with somebody else.</item>
+/// at most, complete pairs found by IBAN first. Only where a missing IBAN explains why rule 1 did not find it: one
+/// side already points to the other account, or one of the two accounts has no IBAN from the bank. A side naming a
+/// foreign IBAN although its partner's IBAN is known is a payment with somebody else.</item>
 /// </list>
 /// </remarks>
 public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, ILogger<TransferDetector> log)
@@ -102,15 +102,17 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
                 from c in credits
                 where d.AccountId != c.AccountId
                     && Fits(d, c.AccountId) && Fits(c, d.AccountId)
-                    // Two sides both found by IBAN need no pairing.
-                    && (byIban[d.Id] is null || byIban[c.Id] is null)
                     // A missing IBAN must explain why rule 1 did not find both: else two Girokonto/pocket bookings
-                    // without IBAN (card payment, cash) would pair by chance.
+                    // without IBAN (card payment, cash) would pair by chance. The bank's IBAN counts here, not one the
+                    // user entered: the bank still books the Tagesgeld's transfers without one.
                     && (byIban[d.Id] is not null || byIban[c.Id] is not null
-                        || accountById[d.AccountId].OwnIban is null || accountById[c.AccountId].OwnIban is null)
+                        || accountById[d.AccountId].Iban is null || accountById[c.AccountId].Iban is null)
                 let distance = Math.Abs(d.BookingDate.DayNumber - c.BookingDate.DayNumber)
                 where distance <= PairWindowDays
-                orderby distance, d.BookingDate, d.Id, c.Id
+                // Sides found by IBAN pointing at each other first: such a complete transfer must not lend one of
+                // its sides to an unrelated booking of the same amount.
+                let mutual = byIban[d.Id] == c.AccountId && byIban[c.Id] == d.AccountId
+                orderby mutual descending, distance, d.BookingDate, d.Id, c.Id
                 select (Debit: d, Credit: c);
             foreach (var (debit, credit) in candidates)
             {
