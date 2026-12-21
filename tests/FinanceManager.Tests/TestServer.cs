@@ -1,16 +1,22 @@
 using System.Security.Cryptography;
+using FinanceManager.Web.Data;
 using FinanceManager.Web.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace FinanceManager.Tests;
 
-/// <summary>The real server over HTTP, with Cloudflare Access checked against a local signing key.</summary>
-public sealed class TestServer(bool cloudflareAccess = false, ICloudflareKeyProvider? keyProvider = null)
+/// <summary>The real server over HTTP, on a temporary SQLite file, with Cloudflare Access checked against a local
+/// signing key.</summary>
+public sealed class TestServer(
+    bool cloudflareAccess = false, ICloudflareKeyProvider? keyProvider = null, Action<IServiceCollection>? services = null,
+    IReadOnlyDictionary<string, string>? settings = null)
     : WebApplicationFactory<Program>
 {
     public const string TeamDomain = "fm-test.cloudflareaccess.com";
@@ -18,18 +24,32 @@ public sealed class TestServer(bool cloudflareAccess = false, ICloudflareKeyProv
 
     public static RsaSecurityKey SigningKey { get; } = new(RSA.Create(2048)) { KeyId = "test-key" };
 
-    private readonly string _keysPath = Path.Combine(Path.GetTempPath(), $"fm-test-keys-{Guid.NewGuid():N}");
+    /// <summary>The server's clock: 10:00 UTC on 15 June 2026, so that no test depends on the real date.</summary>
+    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero));
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"fm-test-{Guid.NewGuid():N}");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        Directory.CreateDirectory(_dir);
         builder.UseEnvironment("Testing");
+        builder.UseSetting("ConnectionStrings:Default", $"Data Source={Path.Combine(_dir, "test.db")};Pooling=false");
         builder.UseSetting("CloudflareAccess:Enabled", cloudflareAccess ? "true" : "false");
         builder.UseSetting("CloudflareAccess:TeamDomain", TeamDomain);
         builder.UseSetting("CloudflareAccess:Audience", Audience);
-        builder.UseSetting("FinanceManager:DataProtectionKeysPath", _keysPath);
+        builder.UseSetting("FinanceManager:DataProtectionKeysPath", Path.Combine(_dir, "keys"));
+        foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
         builder.ConfigureServices(s =>
-            s.Replace(ServiceDescriptor.Singleton(keyProvider ?? new StaticKeyProvider(SigningKey))));
+        {
+            s.Replace(ServiceDescriptor.Singleton(keyProvider ?? new StaticKeyProvider(SigningKey)));
+            s.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+            services?.Invoke(s);
+        });
     }
+
+    public T Get<T>() where T : notnull => Services.GetRequiredService<T>();
+
+    public AppDbContext Db() => Get<IDbContextFactory<AppDbContext>>().CreateDbContext();
 
     public static string CreateJwt(
         string audience = Audience, string issuer = "https://" + TeamDomain, DateTime? expires = null, SecurityKey? key = null)
@@ -50,7 +70,7 @@ public sealed class TestServer(bool cloudflareAccess = false, ICloudflareKeyProv
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        try { Directory.Delete(_keysPath, recursive: true); } catch (IOException) { /* best effort; DirectoryNotFoundException when never created */ }
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { /* best effort */ }
     }
 
     private sealed class StaticKeyProvider(SecurityKey key) : ICloudflareKeyProvider

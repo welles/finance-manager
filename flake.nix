@@ -12,7 +12,7 @@
     {
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.dotnet-sdk_10 ];
+          packages = [ pkgs.dotnet-sdk_10 pkgs.dotnet-ef ];
           DOTNET_CLI_TELEMETRY_OPTOUT = "1";
           DOTNET_NOLOGO = "1";
         };

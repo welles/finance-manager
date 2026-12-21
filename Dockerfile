@@ -12,6 +12,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     TZ=Europe/Berlin \
+    ConnectionStrings__Default="Data Source=/data/finance-manager.db" \
     FinanceManager__DataProtectionKeysPath=/data/keys \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 RUN mkdir -p /data/keys && chown -R $APP_UID /data

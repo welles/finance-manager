@@ -8,6 +8,7 @@
       "applicationUrl": "http://localhost:5180",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__Default": "Data Source=finance-manager-dev.db",
         "FinanceManager__DataProtectionKeysPath": "keys-dev",
         "CloudflareAccess__Enabled": "false"
       }

@@ -1,0 +1,47 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Data;
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<BankConnection> Connections => Set<BankConnection>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Transaction> Transactions => Set<Transaction>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder builder)
+    {
+        // SQLite cannot compare or order DateTimeOffset; stored as UTC ticks it can.
+        builder.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToUtcTicks>();
+        builder.Properties<Enum>().HaveConversion<string>().HaveMaxLength(32);
+    }
+
+    protected override void OnModelCreating(ModelBuilder model)
+    {
+        model.Entity<BankConnection>(e =>
+        {
+            e.ToTable("connections");
+            e.HasIndex(c => c.State).IsUnique();
+            e.Property(c => c.AspspName).HasMaxLength(200);
+            e.Property(c => c.AspspCountry).HasMaxLength(2);
+        });
+        model.Entity<Account>(e =>
+        {
+            e.ToTable("accounts");
+            e.HasIndex(a => a.IdentificationHash).IsUnique();
+            e.HasOne(a => a.Connection).WithMany(c => c.Accounts).OnDelete(DeleteBehavior.SetNull);
+            e.Ignore(a => a.Balance);
+        });
+        model.Entity<Transaction>(e =>
+        {
+            e.ToTable("transactions");
+            e.HasIndex(t => new { t.AccountId, t.ExternalId }).IsUnique();
+            e.HasIndex(t => t.BookingDate);
+            e.HasOne(t => t.Account).WithMany(a => a.Transactions).OnDelete(DeleteBehavior.Cascade);
+            e.Ignore(t => t.Amount);
+        });
+    }
+}
+
+/// <summary>Stores <see cref="DateTimeOffset"/> as UTC ticks (sortable in SQLite) and reads it back as UTC.</summary>
+internal sealed class DateTimeOffsetToUtcTicks() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTimeOffset, long>(
+    v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));

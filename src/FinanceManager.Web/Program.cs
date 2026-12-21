@@ -1,8 +1,10 @@
 using FinanceManager.Web;
 using FinanceManager.Web.Components;
 using FinanceManager.Web.Security;
+using FinanceManager.Web.Data;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using MudBlazor.Services;
 
 // Container healthcheck without curl in the runtime image: `FinanceManager.Web --healthcheck`.
@@ -11,6 +13,8 @@ if (args.Contains("--healthcheck")) return await Healthcheck.RunAsync();
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContextFactory<AppDbContext>(o =>
+    o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=/data/finance-manager.db"));
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>
@@ -34,6 +38,11 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 var app = builder.Build();
 
 app.ValidateCloudflareAccess();
+await using (var db = await app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+{
+    await db.Database.MigrateAsync();
+}
+
 app.UseForwardedHeaders();
 app.UseRequestLocalization("de-DE");
 app.MapGet("/healthz", () => Results.Ok("ok"));
