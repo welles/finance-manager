@@ -32,8 +32,12 @@ window.fmPush = (() => {
     return response ? response.json().catch(() => null) : null;
   }
 
+  // iPadOS reports itself as a Mac; a Mac with a touch screen is an iPad.
+  const userAgent = () =>
+    /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? navigator.userAgent.replace("Macintosh", "iPad") : navigator.userAgent;
+
   function describe(subscription, permission, previousEndpoint = null) {
-    return { supported: true, standalone: standalone(), permission, userAgent: navigator.userAgent, subscription: subscription?.toJSON() ?? null, previousEndpoint };
+    return { supported: true, standalone: standalone(), permission, userAgent: userAgent(), subscription: subscription?.toJSON() ?? null, previousEndpoint };
   }
 
   return {

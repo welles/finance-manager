@@ -37,6 +37,8 @@ self.addEventListener("push", (event) => {
       badge: "/icons/badge-96.png",
       lang: "de",
       tag: data.tag || undefined,
+      // A message with the tag of one still shown replaces it, without renotify silently (a second test, a retry).
+      renotify: !!data.tag,
       data: { url: data.url || "/" },
     }),
   );

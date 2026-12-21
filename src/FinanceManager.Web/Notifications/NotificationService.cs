@@ -159,11 +159,13 @@ public sealed class NotificationService(
         return await db.Notifications.CountAsync(n => n.ReadAt == null, ct);
     }
 
-    public async Task MarkAllReadAsync(CancellationToken ct = default)
+    /// <summary>Marks the given messages read: only those the user was shown.</summary>
+    public async Task MarkReadAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
+        if (ids.Count == 0) return;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = time.GetUtcNow();
-        var changed = await db.Notifications.Where(n => n.ReadAt == null).ExecuteUpdateAsync(s => s.SetProperty(n => n.ReadAt, now), ct);
+        var changed = await db.Notifications.Where(n => n.ReadAt == null && ids.Contains(n.Id)).ExecuteUpdateAsync(s => s.SetProperty(n => n.ReadAt, now), ct);
         if (changed > 0) Changed?.Invoke();
     }
 
