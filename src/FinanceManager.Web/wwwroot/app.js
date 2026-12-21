@@ -17,6 +17,14 @@ window.fmPush = (() => {
     return Promise.race([navigator.serviceWorker.ready, timeout]);
   }
 
+  // For the service worker: the subscription it reports as old one when the push service replaces it.
+  async function remember(subscription, publicKey) {
+    if (!("caches" in window)) return;
+    const cache = await caches.open("fm-push");
+    if (subscription) await cache.put("/push/current", new Response(JSON.stringify({ endpoint: subscription.endpoint, key: publicKey })));
+    else await cache.delete("/push/current");
+  }
+
   function describe(subscription, permission) {
     return { supported: true, standalone: standalone(), permission, userAgent: navigator.userAgent, subscription: subscription?.toJSON() ?? null };
   }
@@ -28,6 +36,7 @@ window.fmPush = (() => {
       const subscription = await (await registration()).pushManager.getSubscription();
       const key = subscription?.options?.applicationServerKey;
       const usable = Notification.permission === "granted" && !(key && toBase64Url(key) !== publicKey);
+      if (usable && subscription) await remember(subscription, publicKey);
       return describe(usable ? subscription : null, Notification.permission);
     },
 
@@ -43,6 +52,7 @@ window.fmPush = (() => {
         subscription = null;
       }
       subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
+      await remember(subscription, publicKey);
       return describe(subscription, permission);
     },
 
@@ -50,6 +60,7 @@ window.fmPush = (() => {
       if (!supported()) return null;
       const subscription = await (await registration()).pushManager.getSubscription();
       if (!subscription) return null;
+      await remember(null);
       await subscription.unsubscribe();
       return subscription.endpoint;
     },

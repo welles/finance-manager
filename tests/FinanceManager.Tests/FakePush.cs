@@ -60,6 +60,9 @@ public sealed class FakePushService : HttpMessageHandler
     /// <summary>Status per endpoint; 201 Created otherwise.</summary>
     public Dictionary<string, HttpStatusCode> Status { get; } = [];
 
+    /// <summary>Runs while a message is "in flight", before the push service answers.</summary>
+    public Func<Task>? WhileSending { get; set; }
+
     public static Action<IServiceCollection> Install(FakePushService push) =>
         s => s.AddHttpClient(WebPushClient.Name).ConfigurePrimaryHttpMessageHandler(() => push);
 
@@ -74,6 +77,7 @@ public sealed class FakePushService : HttpMessageHandler
                 string.Join(",", request.Content.Headers.ContentEncoding)));
         }
         await Task.Yield();
+        if (WhileSending is { } whileSending) await whileSending();
         var status = Status.GetValueOrDefault(request.RequestUri!.ToString(), HttpStatusCode.Created);
         return new HttpResponseMessage(status) { Content = new StringContent(status == HttpStatusCode.Created ? "" : "push service says no") };
     }
