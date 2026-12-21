@@ -27,8 +27,8 @@ public sealed class SyncWorker(
         {
             // Reminders first: they are quick, sorting the history with Claude may take minutes.
             await CheckRemindersAsync(stoppingToken);
-            await CategorizeAsync(stoppingToken);
-            var delay = await TimeUntilDueAsync(stoppingToken);
+            var syncRequested = await CategorizeAsync(stoppingToken);
+            var delay = syncRequested ? TimeSpan.Zero : await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -49,24 +49,40 @@ public sealed class SyncWorker(
         }
     }
 
-    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run. Bounded in time,
-    /// so a hanging request does not hold up the next sync; what is left is sorted after it.</summary>
-    private async Task CategorizeAsync(CancellationToken stoppingToken)
+    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run. A sync the user
+    /// asks for meanwhile stops it (returns true: sync now), as does a time limit, so a long first run or a hanging
+    /// request does not hold up the sync; what is left is sorted after it.</summary>
+    private async Task<bool> CategorizeAsync(CancellationToken stoppingToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         limit.CancelAfter(CategorizeTimeLimit);
+        var run = categorizer.RunAsync(limit.Token);
+        var requested = trigger.WaitAsync(limit.Token).AsTask();
+        var syncRequested = await Task.WhenAny(run, requested) == requested && requested.IsCompletedSuccessfully;
+        // Stops the run after a request, or the wait for a request after the run.
+        await limit.CancelAsync();
         try
         {
-            await categorizer.RunAsync(limit.Token);
+            await run;
         }
         catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
         {
-            log.LogWarning("Categorising took longer than {Limit}; the rest follows after the next sync", CategorizeTimeLimit);
+            if (syncRequested) log.LogInformation("Categorising paused for a requested sync");
+            else log.LogWarning("Categorising took longer than {Limit}; the rest follows after the next sync", CategorizeTimeLimit);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             log.LogError(e, "Categorising failed");
         }
+        try
+        {
+            await requested;
+        }
+        catch (OperationCanceledException)
+        {
+            // No request came.
+        }
+        return syncRequested;
     }
 
     private static readonly TimeSpan CategorizeTimeLimit = TimeSpan.FromMinutes(15);

@@ -16,6 +16,18 @@ public sealed class FakeClassifier : ICategoryClassifier
     public List<IReadOnlyList<ClassificationItem>> Requests { get; } = [];
     public Exception? FailWith { get; set; }
 
+    /// <summary>Requests never answer (until cancelled), as a hanging API would.</summary>
+    public bool Hang { get; set; }
+
+    public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task<IReadOnlyDictionary<int, string>> HangAsync(CancellationToken ct)
+    {
+        Hanging.TrySetResult();
+        await Task.Delay(Timeout.Infinite, ct);
+        throw new InvalidOperationException("unreachable");
+    }
+
     /// <summary>A batch with one of these counterparties gets an unusable answer (as a refusal would).</summary>
     public HashSet<string> Unanswerable { get; } = [];
 
@@ -26,6 +38,7 @@ public sealed class FakeClassifier : ICategoryClassifier
         IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct)
     {
         Requests.Add(items);
+        if (Hang) return HangAsync(ct);
         if (FailWith is not null) throw FailWith;
         if (items.Any(i => i.Counterparty is not null && Unanswerable.Contains(i.Counterparty)))
             throw new ClassifierAnswerException("Claude declined the request.");
@@ -504,5 +517,36 @@ public sealed class CategorizerWorkerTests
             await Task.Delay(50);
         }
         Assert.Fail("Nothing categorised after the sync");
+    }
+}
+
+public sealed class CategorizerSyncRequestTests
+{
+    [Fact]
+    public async Task A_requested_sync_does_not_wait_for_a_long_claude_run()
+    {
+        var bank = new FakeBank();
+        bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "REWE")];
+        var claude = new FakeClassifier { Hang = true };
+        var settings = new Dictionary<string, string>(BankConnectionTests.Configured) { ["FinanceManager:Sync:Enabled"] = "true" };
+        await using var server = new TestServer(services: s =>
+        {
+            s.Replace(ServiceDescriptor.Singleton<IEnableBankingApi>(bank));
+            s.Replace(ServiceDescriptor.Singleton<ICategoryClassifier>(claude));
+        }, settings: settings);
+        var http = server.CreateClient(new() { AllowAutoRedirect = false });
+        await server.Get<BankConnectionService>().StartAsync("https://x/bank/callback");
+        await http.GetAsync($"/bank/callback?code=c&state={bank.Authorizations[0].State}");
+
+        // The first sync fetched the booking; sorting it now hangs.
+        await claude.Hanging.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        server.Get<ISyncTrigger>().Request();
+
+        for (var i = 0; i < 100; i++)
+        {
+            if (bank.TransactionRequests.Count >= 2) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("The requested sync waited for the categorisation");
     }
 }
