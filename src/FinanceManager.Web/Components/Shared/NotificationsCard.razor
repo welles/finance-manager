@@ -107,7 +107,7 @@
         try
         {
             _state = await PushInterop.GetStateAsync(JS, await Notifications.GetPublicKeyAsync());
-            await PushInterop.RefreshAsync(Notifications, _state, PushInterop.Origin(Navigation));
+            await PushInterop.RefreshAsync(JS, Notifications, _state, PushInterop.Origin(Navigation));
         }
         catch (JSException e)
         {
@@ -129,7 +129,7 @@
                 Snackbar.Add("Ohne Erlaubnis keine Benachrichtigungen", Severity.Warning);
                 return;
             }
-            var id = await PushInterop.RegisterAsync(Notifications, _state, PushInterop.Origin(Navigation));
+            var id = await PushInterop.RegisterAsync(JS, Notifications, _state, PushInterop.Origin(Navigation));
             _devices = await Notifications.GetSubscriptionsAsync();
             if (id is { } subscription) await Test(subscription);
         }

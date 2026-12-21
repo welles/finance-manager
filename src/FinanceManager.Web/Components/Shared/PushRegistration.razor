@@ -13,7 +13,7 @@
         try
         {
             var state = await PushInterop.GetStateAsync(JS, await Notifications.GetPublicKeyAsync());
-            await PushInterop.RefreshAsync(Notifications, state, PushInterop.Origin(Navigation));
+            await PushInterop.RefreshAsync(JS, Notifications, state, PushInterop.Origin(Navigation));
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ArgumentException)
         {

@@ -19,6 +19,10 @@ public static class PushEndpoints
         app.MapPost(ResubscribePath, async (ResubscribeRequest request, HttpContext http, NotificationService notifications, CancellationToken ct) =>
         {
             if (http.Request.Headers.Origin is [{ } origin] && !SameOrigin(origin, http.Request)) return Results.Text("Other origin", statusCode: StatusCodes.Status403Forbidden);
+            // Required in the record, but JSON may leave them out.
+            if (request.OldEndpoint is null || request.Subscription?.Endpoint is null || request.Subscription.Keys?.P256dh is null
+                || request.Subscription.Keys.Auth is null)
+                return Results.BadRequest("Incomplete subscription");
             try
             {
                 return await notifications.ReplaceAsync(request.OldEndpoint, request.Subscription.Endpoint,
