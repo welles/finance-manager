@@ -265,3 +265,27 @@ public sealed class SyncWorkerTests
         Assert.Fail("No sync after connecting");
     }
 }
+
+public sealed class SyncWorkerReminderTests
+{
+    [Fact]
+    public async Task Worker_checks_the_reminders_after_a_sync()
+    {
+        var bank = new FakeBank();
+        var settings = new Dictionary<string, string>(BankConnectionTests.Configured) { ["FinanceManager:Sync:Enabled"] = "true" };
+        await using var server = new TestServer(services: s => s.Replace(ServiceDescriptor.Singleton<IEnableBankingApi>(bank)), settings: settings);
+        bank.SessionValidUntil = server.Time.GetUtcNow().AddDays(5);
+        var http = server.CreateClient(new() { AllowAutoRedirect = false });
+
+        await server.Get<BankConnectionService>().StartAsync("https://x/bank/callback");
+        await http.GetAsync($"/bank/callback?code=c&state={bank.Authorizations[0].State}");
+
+        var notifications = server.Get<FinanceManager.Web.Notifications.NotificationService>();
+        for (var i = 0; i < 100; i++)
+        {
+            if ((await notifications.GetLatestAsync(10)).Any(n => n.Title == "Kontozugriff läuft ab")) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("No reminder after the sync");
+    }
+}

@@ -62,8 +62,8 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// The push service replaced the subscription: subscribe again; the app reports the new one to the server when it is
-// opened next.
+// The push service replaced the subscription: subscribe again. The server does not know the new one; the settings
+// offer to enable this device again (which reuses it).
 self.addEventListener("pushsubscriptionchange", (event) => {
   const options = event.oldSubscription?.options;
   if (options) event.waitUntil(self.registration.pushManager.subscribe(options));

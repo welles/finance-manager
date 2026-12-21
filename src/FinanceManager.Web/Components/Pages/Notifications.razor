@@ -45,6 +45,7 @@ else
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
     private List<Notification>? _items;
     private HashSet<int> _unreadIds = [];
+    private bool _marked;
 
     protected override async Task OnInitializedAsync()
     {
@@ -52,10 +53,13 @@ else
         Service.Changed += OnChanged;
     }
 
-    // Read once seen in the interactive page (not by the prerendering); stays highlighted until the next visit.
+    // Read once seen in the interactive page (OnAfterRender does not run while prerendering), after the first render
+    // that shows the loaded list; stays highlighted until the next visit.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && _unreadIds.Count > 0) await Service.MarkAllReadAsync();
+        if (_items is null || _marked) return;
+        _marked = true;
+        if (_items.Any(n => n.ReadAt is null)) await Service.MarkAllReadAsync();
     }
 
     private async Task LoadAsync()
@@ -66,10 +70,10 @@ else
 
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
-        var before = _items?.Count ?? 0;
         await LoadAsync();
         StateHasChanged();
-        if (_items!.Count > before) await Service.MarkAllReadAsync();
+        // New messages while the page is open are seen right away.
+        if (_marked && _items!.Any(n => n.ReadAt is null)) await Service.MarkAllReadAsync();
     });
 
     public void Dispose() => Service.Changed -= OnChanged;

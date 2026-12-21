@@ -5,15 +5,15 @@
 @inject ILogger<PushRegistration> Log
 
 @code {
-    // Reports the browser's subscription on every visit: keeps it current after the push service renewed it
-    // (pushsubscriptionchange in the service worker) and shows when the device was last used.
+    // Refreshes the browser's subscription on every visit (keys, when the device was last used). Only devices the
+    // server knows: one removed in the settings is not added back behind the user's back.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         try
         {
-            var state = await PushInterop.GetStateAsync(JS);
-            await PushInterop.RegisterAsync(Notifications, state, PushInterop.Origin(Navigation));
+            var state = await PushInterop.GetStateAsync(JS, await Notifications.GetPublicKeyAsync());
+            await PushInterop.RefreshAsync(Notifications, state, PushInterop.Origin(Navigation));
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ArgumentException)
         {
