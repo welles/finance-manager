@@ -56,12 +56,12 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
             {
                 var link = links.GetValueOrDefault(t.Id);
                 var row = db.Transactions.Where(x => x.Id == t.Id);
-                if (link is null)
-                    await row.ExecuteUpdateAsync(s => s.SetProperty(x => x.TransferAccountId, (int?)null), ct);
-                else
-                    // A transfer has no category; should it stop being one, it is sorted again.
-                    await row.ExecuteUpdateAsync(s => s.SetProperty(x => x.TransferAccountId, link)
-                        .SetProperty(x => x.CategoryId, (int?)null).SetProperty(x => x.CategorySource, CategorySource.None), ct);
+                await row.ExecuteUpdateAsync(s => s.SetProperty(x => x.TransferAccountId, link), ct);
+                // A transfer has no category (the pages hide it); one sorted automatically is dropped, so that the
+                // booking is sorted again should it stop being a transfer. The user's own choice stays.
+                if (link is not null)
+                    await row.Where(x => x.CategorySource != CategorySource.User)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.CategoryId, (int?)null).SetProperty(x => x.CategorySource, CategorySource.None), ct);
             }
             await tx.CommitAsync(ct);
             log.LogInformation("Transfers between own accounts: {Changed} transactions relinked", changes.Count);

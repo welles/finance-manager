@@ -73,7 +73,7 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
         Dictionary<int, string> result;
         try
         {
-            result = Parse(text, items, names);
+            result = Parse(text, items);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -128,17 +128,17 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
         ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
     };
 
-    /// <summary>Only ids that were asked and names that exist; anything else is dropped (asked again next run).</summary>
-    internal static Dictionary<int, string> Parse(string json, IReadOnlyList<ClassificationItem> items, IReadOnlyList<string> names)
+    /// <summary>Only ids that were asked; a name that is no category (renamed meanwhile, which the schema otherwise
+    /// rules out) is kept for the categorizer, which leaves the booking open for the next run.</summary>
+    internal static Dictionary<int, string> Parse(string json, IReadOnlyList<ClassificationItem> items)
     {
         var asked = items.Select(i => i.Id).ToHashSet();
-        var valid = names.Append(ICategoryClassifier.Unclear).ToHashSet();
         var result = new Dictionary<int, string>();
         using var doc = JsonDocument.Parse(json);
         foreach (var r in doc.RootElement.GetProperty("results").EnumerateArray())
         {
             if (r.TryGetProperty("id", out var id) && id.TryGetInt32(out var n) && asked.Contains(n)
-                && r.TryGetProperty("category", out var c) && c.GetString() is { } name && valid.Contains(name))
+                && r.TryGetProperty("category", out var c) && c.GetString() is { Length: > 0 } name)
                 result[n] = name;
         }
         return result;

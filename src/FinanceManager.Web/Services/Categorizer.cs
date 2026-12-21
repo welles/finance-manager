@@ -25,9 +25,11 @@ public sealed class Categorizer(
         return await Open(db).CountAsync(ct);
     }
 
-    public async Task<CategorizeResult> RunAsync(CancellationToken ct = default)
+    /// <param name="wait">False: return at once (with an error) when a run is going on, instead of waiting for it.</param>
+    public async Task<CategorizeResult> RunAsync(CancellationToken ct = default, bool wait = true)
     {
-        await _lock.WaitAsync(ct);
+        if (!wait && !await _lock.WaitAsync(0, ct)) return new CategorizeResult(0, 0, 0, await CountOpenAsync(ct), RunningError);
+        if (wait) await _lock.WaitAsync(ct);
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -45,10 +47,11 @@ public sealed class Categorizer(
                 var batches = new Stack<ClassificationItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
                 var retried = new HashSet<int>();
                 var failed = new List<int>();
-                // Answers from this model came before (in this run or an earlier one): then a booking that fails alone is
-                // the booking's problem, not the setup's.
-                var answered = await db.Settings.AnyAsync(s => s.Key == AnsweredKey && s.Value == options.Value.Model, ct);
-                var answeredBefore = answered;
+                // Whether the setup works is judged per run: several single bookings failing without one usable answer
+                // in this run is a setup error. That this model answered in an earlier run only lets a few isolated
+                // failures (a small run after a sync) count as the bookings' problem.
+                var answered = false;
+                var answeredBefore = await db.Settings.AnyAsync(s => s.Key == AnsweredKey && s.Value == options.Value.Model, ct);
                 while (infos.Count > 0 && batches.TryPop(out var batch))
                 {
                     Dictionary<int, string> answers;
@@ -112,10 +115,10 @@ public sealed class Categorizer(
                         // A name that no longer exists: asked again next run.
                     }
                 }
-                if (answered)
+                if (answered || (answeredBefore && error is null && failed.Count < MaxFailuresWithoutAnswer))
                 {
                     foreach (var id in failed) unclear += await MarkUnclearAsync(db, id, ct);
-                    if (!answeredBefore)
+                    if (answered && !answeredBefore)
                     {
                         await db.Settings.Where(s => s.Key == AnsweredKey).ExecuteDeleteAsync(ct);
                         db.Settings.Add(new AppSetting { Key = AnsweredKey, Value = options.Value.Model });
@@ -143,6 +146,8 @@ public sealed class Categorizer(
 
     /// <summary>Single bookings Claude could not answer before the run counts as failing for its setup.</summary>
     private const int MaxFailuresWithoutAnswer = 3;
+
+    public const string RunningError = "Die Zuordnung läuft gerade schon; neue Buchungen folgen danach.";
 
     /// <summary>Setting: the model that gave usable answers before.</summary>
     private const string AnsweredKey = "claude-answered-model";
