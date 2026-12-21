@@ -15,7 +15,7 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 - **Claude API** (official `Anthropic` .NET SDK) for categorisation, analyses and a chat about the finances.
 - **Notifications** via ntfy.
 - **Auth**: Cloudflare Access in front (cloudflared), the app checks the `Cf-Access-Jwt-Assertion` JWT itself.
-- **Deployment**: CI publishes `ghcr.io/welles/finance-manager:sha-<commit>`, run as the stack `finance_manager` of
+- **Deployment**: CI publishes `ghcr.io/welles/finance-manager:sha-<short commit>`, run as the stack `finance_manager` of
   [welles/nixos-config](https://github.com/welles/nixos-config).
 
 ## Roadmap

@@ -1,6 +1,6 @@
 name: CI
 
-# Every commit on main is a release: it builds the image and pushes it as ghcr.io/welles/finance-manager:sha-<commit>
+# Every commit on main is a release: it builds the image and pushes it as ghcr.io/welles/finance-manager:sha-<short commit>
 # (and latest/main). Pull requests build and test only.
 on:
   push:
