@@ -30,11 +30,11 @@ public sealed class Categorizer(
     {
         if (!wait && !await _lock.WaitAsync(0, ct)) return new CategorizeResult(0, 0, 0, await CountOpenAsync(ct), RunningError);
         if (wait) await _lock.WaitAsync(ct);
+        int byRule = 0, byClaude = 0, unclear = 0;
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var byRule = await CategoryService.ApplyRulesAsync(db, ct);
-            int byClaude = 0, unclear = 0;
+            byRule = await CategoryService.ApplyRulesAsync(db, ct);
             string? error = null;
             if (classifier.IsConfigured)
             {
@@ -131,16 +131,14 @@ public sealed class Categorizer(
                 }
             }
             var left = await Open(db).CountAsync(ct);
-            if (byRule + byClaude + unclear > 0)
-            {
-                log.LogInformation("Categorised {Rule} by rule, {Claude} by Claude, {Unclear} unclear, {Left} open", byRule, byClaude, unclear, left);
-                categories.NotifyChanged();
-            }
+            log.LogInformation("Categorised {Rule} by rule, {Claude} by Claude, {Unclear} unclear, {Left} open", byRule, byClaude, unclear, left);
             return new CategorizeResult(byRule, byClaude, unclear, left, error);
         }
         finally
         {
             _lock.Release();
+            // Also after a run cut off part way (time limit, a sync asked for): what was written shows at once.
+            if (byRule + byClaude + unclear > 0) categories.NotifyChanged();
         }
     }
 
