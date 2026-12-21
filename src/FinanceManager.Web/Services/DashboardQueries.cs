@@ -24,7 +24,7 @@ public sealed record Dashboard(
     IReadOnlyList<MonthFigures> Months,
     IReadOnlyList<CategorySpending> Spending)
 {
-    public IEnumerable<CategorySpending> Budgets => Spending.Where(s => s.Budget is not null);
+    public IEnumerable<CategorySpending> Budgets => Spending.Where(s => s.Budget is > 0);
 }
 
 /// <summary>The figures of the dashboard for one month. Transfers between own accounts are left out everywhere; the
