@@ -40,14 +40,19 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
     public async Task<Dashboard> GetAsync(DateOnly month, CancellationToken ct = default)
     {
         month = new DateOnly(month.Year, month.Month, 1);
-        var first = month.AddMonths(-(MonthsShown - 1));
         var end = month.AddMonths(1); // exclusive
         var today = Today;
+        // The 12 months shown end with the current month while it is among them, so choosing a month does not shift
+        // the charts; only a month further back moves the window (it then ends there).
+        var thisMonth = new DateOnly(today.Year, today.Month, 1);
+        var last = month > thisMonth.AddMonths(-MonthsShown) ? thisMonth : month;
+        var first = last.AddMonths(-(MonthsShown - 1));
+        var windowEnd = last.AddMonths(1);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
         var since = first.AddMonths(-AverageMonths);
         var bookings = await db.Transactions.AsNoTracking()
-            .Where(t => t.TransferAccountId == null && t.BookingDate >= since && t.BookingDate < end)
+            .Where(t => t.TransferAccountId == null && t.BookingDate >= since && t.BookingDate < windowEnd)
             .Select(t => new { t.BookingDate, t.AmountMinor, t.CategoryId })
             .ToListAsync(ct);
 
@@ -84,8 +89,8 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
             .Select(c => new CategorySpending(c.Id, c.Name, 0, c.Budget, historyMonths == 0 ? null : 0)));
         spending = spending.OrderByDescending(s => s.Amount).ThenBy(s => s.Name).ToList();
 
-        var (total, counted, balance) = await BalanceAsync(db, first, end.AddDays(-1) < today ? end.AddDays(-1) : today, ct);
-        return new Dashboard(month, total, months[^1], Figures(month.AddMonths(-1)), balance, months, spending, counted);
+        var (total, counted, balance) = await BalanceAsync(db, first, windowEnd.AddDays(-1) < today ? windowEnd.AddDays(-1) : today, ct);
+        return new Dashboard(month, total, Figures(month), Figures(month.AddMonths(-1)), balance, months, spending, counted);
     }
 
     /// <summary>The sum of today's balances (accounts in euros that have one) and, per day from <paramref name="from"/>
