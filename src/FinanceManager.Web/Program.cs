@@ -1,4 +1,5 @@
 using FinanceManager.Web;
+using FinanceManager.Web.Banking;
 using FinanceManager.Web.Components;
 using FinanceManager.Web.Security;
 using FinanceManager.Web.Data;
@@ -15,6 +16,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContextFactory<AppDbContext>(o =>
     o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=/data/finance-manager.db"));
+builder.Services.Configure<EnableBankingOptions>(builder.Configuration.GetSection(EnableBankingOptions.Section));
+builder.Services.AddHttpClient<IEnableBankingApi, EnableBankingClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>
