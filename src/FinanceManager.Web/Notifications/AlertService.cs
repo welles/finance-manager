@@ -66,7 +66,15 @@ public sealed class AlertService(
             .ToListAsync(ct);
         var fresh = debits.Where(d => d.BookingDate >= recentFrom && d.ImportedAt >= newSince).ToList();
 
-        if (enabled.Contains(AlertKind.Unusual)) await UnusualAsync(debits, fresh, ct);
+        if (enabled.Contains(AlertKind.Unusual))
+        {
+            // Counterparties paid before the window (a yearly premium a little over a year ago is not a first payment).
+            var older = (await db.Transactions.AsNoTracking()
+                    .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.BookingDate < historyFrom)
+                    .Select(t => new { t.CounterpartyName, t.CounterpartyIban }).Distinct().ToListAsync(ct))
+                .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
+            await UnusualAsync(debits, fresh, older, ct);
+        }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(debits, fresh, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, recentFrom, ct);
@@ -78,7 +86,7 @@ public sealed class AlertService(
         public string Label => Name ?? Iban ?? "Unbekannt";
     }
 
-    private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, CancellationToken ct)
+    private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
     {
         var byKey = debits.Where(d => d.Key is not null).ToLookup(d => d.Key!);
         foreach (var d in fresh.Where(d => d.Key is not null))
@@ -92,7 +100,15 @@ public sealed class AlertService(
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Ungewöhnliche Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, sonst meist um {Money(usual)}.", Search(d.Label), ct);
             }
-            else if (before.Count == 0 && d.Minor >= LargeNewMinor)
+            else if (before.Count > 0)
+            {
+                // Too few for a usual amount: against the largest so far.
+                var most = before[^1];
+                if (d.Minor < 2 * most || d.Minor - most < UnusualExtraMinor) continue;
+                await notifications.NotifyAsync($"unusual:{d.Id}", "Ungewöhnliche Ausgabe",
+                    $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, bisher höchstens {Money(most)}.", Search(d.Label), ct);
+            }
+            else if (d.Minor >= LargeNewMinor && !paidBefore.Contains(d.Key!))
             {
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Große Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, zum ersten Mal an diese Gegenpartei.", Search(d.Label), ct);
@@ -104,13 +120,16 @@ public sealed class AlertService(
     {
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
-            var twin = debits.FirstOrDefault(o => o.Id != d.Id && o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
-                && Math.Abs(o.BookingDate.DayNumber - d.BookingDate.DayNumber) <= DuplicateWindowDays);
-            if (twin is null) continue;
-            // One alert per pair, whichever of the two is checked.
-            var (first, second) = twin.Id < d.Id ? (twin, d) : (d, twin);
-            await notifications.NotifyAsync($"duplicate:{first.Id}:{second.Id}", "Doppelte Abbuchung?",
-                $"2 × {Money(d.Minor)} an {d.Label} am {Day(first.BookingDate)} und {Day(second.BookingDate)}. Bitte prüfen.", Search(d.Label), ct);
+            // All debits of that amount to that counterparty from that account within the window: one alert for the
+            // group (keyed by its first booking), with the real count.
+            var same = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
+                    && Math.Abs(o.BookingDate.DayNumber - d.BookingDate.DayNumber) <= DuplicateWindowDays)
+                .OrderBy(o => o.BookingDate).ThenBy(o => o.Id).ToList();
+            if (same.Count < 2) continue;
+            var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
+            var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
+            await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
+                $"{same.Count} × {Money(d.Minor)} an {d.Label} {when}. Bitte prüfen.", Search(d.Label), ct);
         }
     }
 
@@ -140,9 +159,10 @@ public sealed class AlertService(
         var freshKeys = fresh.Select(d => d.Key).ToHashSet();
         foreach (var p in (await recurring.FindAsync(ct)).Where(p => p.Increased && p.LastDate >= recentFrom))
         {
-            // Only when the new price came with this sync.
-            if (!freshKeys.Contains(CounterpartyKey.For(p.Label, null))) continue;
-            await notifications.NotifyAsync($"price:{CounterpartyKey.For(p.Label, null)}:{p.LastDate:yyyy-MM-dd}", "Preiserhöhung",
+            // Only when the new price came with this sync. Keyed by the new amount: the following payments at the same
+            // price are the same increase.
+            if (p.Counterparty is null || !freshKeys.Contains(p.Counterparty)) continue;
+            await notifications.NotifyAsync($"price:{p.Counterparty}:{(long)(p.LastAmount * 100)}", "Preiserhöhung",
                 $"{p.Label} kostet jetzt {Format.Money(p.LastAmount)} statt {Format.Money(p.PreviousAmount!.Value)}.", "/recurring", ct);
         }
     }
