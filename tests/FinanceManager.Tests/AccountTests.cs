@@ -114,6 +114,37 @@ public sealed class AccountTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Iban_of_another_own_account_is_refused()
+    {
+        await SeedAccounts();
+
+        var e = await Assert.ThrowsAsync<ArgumentException>(() => Accounts.UpdateAsync(_savings.Id, null, AccountKind.Savings, GiroIban));
+
+        Assert.StartsWith("Diese IBAN gehört schon zu einem anderen Konto.", e.Message);
+        await using var db = _server.Db();
+        Assert.Null((await db.Accounts.SingleAsync(a => a.Id == _savings.Id)).ManualIban);
+    }
+
+    [Fact]
+    public async Task Amounts_in_different_currencies_are_no_pair()
+    {
+        await SeedAccounts();
+        await using (var db = _server.Db())
+        {
+            db.Transactions.Add(new Transaction
+            {
+                AccountId = _giro.Id, ExternalId = "usd", Currency = "USD", AmountMinor = -100_00, BookingDate = new DateOnly(2026, 6, 10),
+            });
+            await db.SaveChangesAsync();
+        }
+        var credit = await Add(_savings, 100_00, "2026-06-10", null);
+
+        await Detector.DetectAsync();
+
+        Assert.Null(await Link(credit));
+    }
+
+    [Fact]
     public async Task Card_payments_and_money_from_others_on_accounts_with_iban_are_no_transfers()
     {
         await SeedAccounts();
