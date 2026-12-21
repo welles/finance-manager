@@ -176,6 +176,11 @@ public sealed class Category
     public string? Description { get; set; }
 
     public int SortOrder { get; set; }
+
+    /// <summary>What may be spent in this category per month, in cents; none if not set.</summary>
+    public long? BudgetMinor { get; set; }
+
+    public decimal? Budget => BudgetMinor / 100m;
 }
 
 /// <summary>Learnt from a correction: bookings with this counterparty (and direction) get this category without

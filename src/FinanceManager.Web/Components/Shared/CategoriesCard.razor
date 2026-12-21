@@ -55,10 +55,14 @@
                                     {
                                         <MudText Typo="Typo.caption" Class="mud-text-secondary">@description</MudText>
                                     }
+                                    @if (category.Budget is { } budget)
+                                    {
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary">Budget @Format.Money(budget) im Monat</MudText>
+                                    }
                                 </MudStack>
                                 <MudStack Row="true" Spacing="0">
                                     <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{category.Name} bearbeiten")"
-                                                   OnClick="() => _editing = new CategoryForm.Model { Id = category.Id, Name = category.Name, Description = category.Description }" />
+                                                   OnClick="() => _editing = new CategoryForm.Model { Id = category.Id, Name = category.Name, Description = category.Description, Budget = category.Budget }" />
                                     <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="@($"{category.Name} löschen")"
                                                    Disabled="_busy" OnClick="() => Delete(category)" />
                                 </MudStack>
@@ -136,7 +140,7 @@
         _busy = true;
         try
         {
-            await Categories.SaveCategoryAsync(draft.Id, draft.Name ?? "", draft.Description);
+            await Categories.SaveCategoryAsync(draft.Id, draft.Name ?? "", draft.Description, draft.Budget is > 0 ? draft.Budget : null);
             _editing = null;
             await LoadAsync();
         }

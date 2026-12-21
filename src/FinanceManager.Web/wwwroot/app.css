@@ -81,3 +81,109 @@ html, body {
 .fm-transaction-side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; }
 .fm-category { color: var(--mud-palette-text-secondary); white-space: nowrap; }
 .fm-category-none { font-style: italic; opacity: 0.7; }
+
+/* ---- Charts (dashboard) ----
+   Roles from the reference palette, validated against the app's own card surfaces (#ffffff, #1e1e24).
+   Dark is selected via .fm-dark on the layout (MudBlazor's dark mode), not flipped automatically. */
+.fm-viz {
+  --series-1: #2a78d6;      /* income, balance, spending (one hue) */
+  --series-2: #eb6834;      /* expenses */
+  --series-1-track: #cde2fb;
+  --ink-primary: #0b0b0b;
+  --ink-secondary: #52514e;
+  --ink-muted: #898781;
+  --grid: #e1e0d9;
+  --baseline: #c3c2b7;
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-critical: #d03b3b;
+  --tip-bg: #ffffff;
+  --tip-border: rgba(11, 11, 11, 0.10);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.fm-dark .fm-viz {
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-1-track: #184f95;
+  --ink-primary: #f0efec;
+  --ink-secondary: #c3c2b7;
+  --ink-muted: #898781;
+  --grid: #2c2c2a;
+  --baseline: #383835;
+  --tip-bg: #26262d;
+  --tip-border: rgba(255, 255, 255, 0.10);
+}
+
+.fm-viz-title { color: var(--ink-primary); font-weight: 600; font-size: 1rem; margin: 0; }
+.fm-viz-sub { color: var(--ink-secondary); font-size: 0.8125rem; margin: 2px 0 0; }
+.fm-viz-legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--ink-secondary); font-size: 0.8125rem; margin: 8px 0 4px; }
+.fm-viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fm-viz-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+/* Plot: HTML labels and gridlines over an SVG that stretches (labels keep their size on phones). */
+/* A left gutter holds the axis labels, so marks never cover them. */
+.fm-plot { --gutter: 62px; position: relative; height: 220px; margin: 16px 0 28px; }
+.fm-plot svg { position: absolute; top: 0; bottom: 0; left: var(--gutter); width: calc(100% - var(--gutter)); height: 100%; overflow: visible; }
+.fm-grid { position: absolute; left: var(--gutter); right: 0; border-top: 1px solid var(--grid); }
+.fm-grid.fm-base { border-top-color: var(--baseline); }
+.fm-tick { position: absolute; left: 0; width: calc(var(--gutter) - 8px); text-align: right; transform: translateY(-50%); font-size: 0.6875rem;
+  color: var(--ink-muted); font-variant-numeric: tabular-nums; pointer-events: none; }
+.fm-xlabel { position: absolute; top: 100%; margin-top: 6px; transform: translateX(-50%); font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
+@media (max-width: 600px) { .fm-xlabel.fm-odd { display: none; } .fm-col { flex-basis: 7px; max-width: 7px; } }
+.fm-endlabel { position: absolute; right: 0; transform: translate(0, -130%); font-size: 0.8125rem; font-weight: 600;
+  color: var(--ink-primary); background: var(--mud-palette-surface); padding: 0 2px; pointer-events: none; }
+
+/* Crosshair: one hit column per day; the hovered one shows the hairline and the dot (ring in the surface color). */
+.fm-hits { position: absolute; top: 0; bottom: 0; right: 0; left: var(--gutter); display: flex; }
+.fm-hit { flex: 1 1 0; position: relative; outline: none; }
+.fm-hit:hover::after, .fm-hit:focus-visible::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--ink-muted); }
+.fm-hit:hover::before, .fm-hit:focus-visible::before { content: ""; position: absolute; left: 50%; top: var(--y); width: 8px; height: 8px;
+  transform: translate(-50%, -50%); border-radius: 50%; background: var(--series-1); box-shadow: 0 0 0 2px var(--mud-palette-surface); z-index: 1; }
+
+/* Grouped columns: 2px surface gap between the pair, 4px rounded data end, square at the baseline, at most 24px. */
+.fm-columns { position: absolute; top: 0; bottom: 0; right: 0; left: var(--gutter); display: flex; align-items: flex-end; }
+.fm-col-group { flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; outline: none; }
+.fm-col-group:hover, .fm-col-group:focus-visible { background: color-mix(in srgb, var(--ink-muted) 8%, transparent); }
+.fm-col { flex: 0 1 12px; max-width: 12px; border-radius: 4px 4px 0 0; min-height: 0; }
+.fm-col.fm-in { background: var(--series-1); }
+.fm-col.fm-out { background: var(--series-2); }
+.fm-col-group.fm-selected { background: color-mix(in srgb, var(--ink-muted) 12%, transparent); }
+
+/* Ranked bars and meters: name, bar, figure per row. */
+.fm-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.fm-row { display: grid; grid-template-columns: minmax(90px, 32%) 1fr auto; align-items: center; gap: 10px; outline: none; }
+.fm-row-name { color: var(--ink-primary); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-row-figure { color: var(--ink-primary); font-size: 0.875rem; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.fm-row-bar { height: 12px; position: relative; }
+.fm-bar { height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.fm-row:hover .fm-bar, .fm-row:focus-visible .fm-bar { filter: brightness(1.12); }
+.fm-meter { height: 100%; background: var(--series-1-track); border-radius: 999px; overflow: hidden; }
+.fm-meter > div { height: 100%; border-radius: 999px; background: var(--series-1); }
+.fm-meter > div.fm-warn { background: var(--status-warning); }
+.fm-meter > div.fm-over { background: var(--status-critical); }
+.fm-status { font-size: 0.75rem; color: var(--ink-secondary); display: inline-flex; align-items: center; gap: 4px; }
+@media (max-width: 600px) {
+  .fm-row { grid-template-columns: 1fr auto; }
+  .fm-row-bar { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Stat tiles */
+.fm-tile-label { color: var(--ink-secondary); font-size: 0.8125rem; }
+.fm-tile-value { color: var(--ink-primary); font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
+.fm-tile-hero { font-size: 3rem; line-height: 1.1; }
+.fm-tile-delta { font-size: 0.8125rem; color: var(--ink-secondary); }
+
+/* Tooltip (app.js): value first, label after; line keys in the series color. */
+#fm-tip { position: fixed; z-index: 3000; pointer-events: none; background: var(--tip-bg, #fff); color: var(--ink-primary, #0b0b0b);
+  border: 1px solid var(--tip-border, rgba(11,11,11,0.1)); border-radius: 8px; padding: 6px 10px; font-size: 0.8125rem;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12); max-width: 260px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+#fm-tip .fm-tip-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#fm-tip .fm-tip-row:first-child { font-weight: 600; }
+#fm-tip .fm-tip-key { width: 10px; height: 2px; border-radius: 1px; }
+
+/* Table view under each chart */
+.fm-viz details { margin-top: 4px; }
+.fm-viz summary { cursor: pointer; color: var(--ink-secondary); font-size: 0.8125rem; }
+.fm-viz table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; color: var(--ink-primary); margin-top: 6px; }
+.fm-viz th, .fm-viz td { padding: 4px 6px; border-bottom: 1px solid var(--grid); text-align: right; font-variant-numeric: tabular-nums; }
+.fm-viz th:first-child, .fm-viz td:first-child { text-align: left; }

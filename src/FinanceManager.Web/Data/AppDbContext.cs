@@ -71,6 +71,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(c => c.Name).IsUnique();
             e.Property(c => c.Name).HasMaxLength(50);
             e.Property(c => c.Description).HasMaxLength(300);
+            e.Ignore(c => c.Budget);
         });
         model.Entity<CategoryRule>(e =>
         {

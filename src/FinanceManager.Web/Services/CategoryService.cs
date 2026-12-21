@@ -56,8 +56,10 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         return await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ThenBy(c => c.Name).ToListAsync(ct);
     }
 
-    public async Task<Category> SaveCategoryAsync(int? id, string name, string? description, CancellationToken ct = default)
+    /// <param name="budget">Monthly budget in euros; null for none.</param>
+    public async Task<Category> SaveCategoryAsync(int? id, string name, string? description, decimal? budget = null, CancellationToken ct = default)
     {
+        if (budget is <= 0 or >= 10_000_000) throw new ArgumentException("Das Budget muss größer als 0 sein.", nameof(budget));
         name = name.Trim();
         if (name.Length is 0 or > 50) throw new ArgumentException("Der Name muss 1 bis 50 Zeichen lang sein.", nameof(name));
         if (name == ICategoryClassifier.Unclear) throw new ArgumentException("Dieser Name ist reserviert.", nameof(name));
@@ -69,6 +71,7 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
             : db.Categories.Add(new Category { Name = name, SortOrder = (await db.Categories.MaxAsync(c => (int?)c.SortOrder, ct) ?? 0) + 1 }).Entity;
         category.Name = name;
         category.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        category.BudgetMinor = budget is { } b ? (long)Math.Round(b * 100m) : null;
         await db.SaveChangesAsync(ct);
         // A new category may fit what Claude found unclear before.
         if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear)

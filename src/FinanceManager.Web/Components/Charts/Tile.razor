@@ -1,0 +1,12 @@
+@* Stat tile: label, value, change against the month before (direction in words and arrow, not color alone). *@
+<MudPaper Class="pa-3" Elevation="0" Outlined="true" Style="height: 100%">
+    <div class="fm-tile-label">@Label</div>
+    <div class="fm-tile-value">@Value</div>
+    <div class="fm-tile-delta">@Delta</div>
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Delta { get; set; }
+}
