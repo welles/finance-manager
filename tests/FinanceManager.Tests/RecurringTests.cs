@@ -1,0 +1,95 @@
+using System.Net;
+using FinanceManager.Web.Data;
+using FinanceManager.Web.Services;
+
+namespace FinanceManager.Tests;
+
+public sealed class RecurringTests : IAsyncDisposable
+{
+    // The test server's clock: 15 June 2026.
+    private readonly TestServer _server = new();
+    private Account _giro = null!;
+
+    [Fact]
+    public async Task Monthly_quarterly_and_yearly_payments_are_found_and_ended_ones_left_out()
+    {
+        await Seed();
+        // Rent, monthly, with a weekend shift.
+        foreach (var d in new[] { "2026-01-01", "2026-02-02", "2026-03-02", "2026-04-01", "2026-05-01", "2026-06-01" })
+            await Add("Vermieter", -900_00, d);
+        // Streaming that got more expensive.
+        foreach (var (d, a) in new[] { ("2026-03-05", -12_99L), ("2026-04-05", -12_99L), ("2026-05-05", -13_99L), ("2026-06-05", -13_99L) })
+            await Add("Netflix", a, d);
+        // Insurance once a year.
+        foreach (var d in new[] { "2023-07-01", "2024-07-01", "2025-07-01" }) await Add("Haftpflicht AG", -60_00, d);
+        // Ended in February: overdue for months.
+        foreach (var d in new[] { "2025-11-10", "2025-12-10", "2026-01-10", "2026-02-10" }) await Add("Fitnessstudio", -30_00, d);
+        // Irregular purchases.
+        foreach (var d in new[] { "2026-05-01", "2026-05-03", "2026-05-20", "2026-06-11" }) await Add("REWE", -40_00, d);
+
+        var found = await _server.Get<RecurringPayments>().FindAsync();
+
+        Assert.Equal(["Vermieter", "Netflix"], found.Select(p => p.Label));
+        var rent = found[0];
+        Assert.Equal((Interval.Monthly, 900m, new DateOnly(2026, 7, 1), 10800m), (rent.Interval, rent.LastAmount, rent.NextDate, rent.YearlyCost));
+        Assert.True(found[1].Increased);
+        Assert.Equal((13.99m, 12.99m), (found[1].LastAmount, found[1].PreviousAmount));
+    }
+
+    [Fact]
+    public void Yearly_payment_is_found_within_its_interval_and_two_contracts_are_kept_apart()
+    {
+        var today = new DateOnly(2026, 6, 15);
+        var bookings = new List<Transaction>();
+        foreach (var d in new[] { "2023-07-01", "2024-07-01", "2025-07-01" }) bookings.Add(T("Haftpflicht AG", -60_00, d));
+        foreach (var d in new[] { "2026-01-15", "2026-04-15", "2026-07-15" }) bookings.Add(T("Allianz", -100_00, d));
+        foreach (var d in new[] { "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01" }) bookings.Add(T("Allianz", -20_00, d));
+
+        var found = RecurringPayments.Find(bookings, today);
+
+        Assert.Contains(found, p => p.Label == "Haftpflicht AG" && p.Interval == Interval.Yearly && p.MonthlyCost == 5m);
+        Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Quarterly && p.LastAmount == 100m);
+        Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Monthly && p.LastAmount == 20m);
+    }
+
+    [Fact]
+    public async Task Page_lists_them_with_the_monthly_sum()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }) await Add("Spotify", -10_99, d);
+
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/recurring"));
+
+        Assert.Contains("Fixkosten & Abos", html);
+        Assert.Contains("Spotify", html);
+        Assert.Contains("monatlich", html);
+        Assert.Contains("10,99 €", html);
+    }
+
+    private static Transaction T(string counterparty, long minor, string date) => new()
+    {
+        ExternalId = date, Currency = "EUR", AmountMinor = minor, BookingDate = DateOnly.Parse(date), CounterpartyName = counterparty,
+    };
+
+    private async Task Seed()
+    {
+        await using var db = _server.Db();
+        _giro = new Account { IdentificationHash = "g", Currency = "EUR", Name = "Girokonto" };
+        db.Accounts.Add(_giro);
+        await db.SaveChangesAsync();
+    }
+
+    private int _n;
+
+    private async Task Add(string counterparty, long minor, string date)
+    {
+        await using var db = _server.Db();
+        var t = T(counterparty, minor, date);
+        t.AccountId = _giro.Id;
+        t.ExternalId = $"ref:{_n++}";
+        db.Transactions.Add(t);
+        await db.SaveChangesAsync();
+    }
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}

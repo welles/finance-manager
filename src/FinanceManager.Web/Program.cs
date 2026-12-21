@@ -24,6 +24,11 @@ builder.Services.AddSingleton<BankConnectionService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.TransactionQueries>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.TransferDetector>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.AccountService>();
+builder.Services.Configure<FinanceManager.Web.Services.ClaudeOptions>(builder.Configuration.GetSection(FinanceManager.Web.Services.ClaudeOptions.Section));
+builder.Services.AddSingleton<FinanceManager.Web.Services.ICategoryClassifier, FinanceManager.Web.Services.ClaudeCategoryClassifier>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.CategoryService>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Categorizer>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();
@@ -60,6 +65,7 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Ap
 {
     await db.Database.MigrateAsync();
 }
+await app.Services.GetRequiredService<FinanceManager.Web.Services.CategoryService>().SeedAsync();
 // Transfers of transactions stored before their detection existed (or before an account changed) are linked at once.
 try
 {

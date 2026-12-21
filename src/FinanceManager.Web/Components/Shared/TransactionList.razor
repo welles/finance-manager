@@ -1,5 +1,6 @@
 @using FinanceManager.Web.Data
 @inject TimeProvider Time
+@inject IDialogService Dialogs
 
 @if (Transactions.Count == 0)
 {
@@ -15,7 +16,8 @@ else
             @foreach (var t in group)
             {
                 <MudListItem T="string">
-                    <div class="fm-transaction">
+                    <div class="fm-transaction fm-clickable" role="button" tabindex="0" @onclick="() => Edit(t)"
+                         title="Kategorie ändern">
                         <div class="fm-transaction-text">
                             @if (t.TransferAccount is { } other)
                             {
@@ -37,7 +39,13 @@ else
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@details</MudText>
                             }
                         </div>
-                        <MudText Typo="Typo.body1" Class="@AmountClass(t)">@Format.SignedMoney(t.Amount, t.Currency)</MudText>
+                        <div class="fm-transaction-side">
+                            <MudText Typo="Typo.body1" Class="@AmountClass(t)">@Format.SignedMoney(t.Amount, t.Currency)</MudText>
+                            @if (t.TransferAccountId is null)
+                            {
+                                <MudText Typo="Typo.caption" Class="@(t.Category is null ? "fm-category fm-category-none" : "fm-category")">@CategoryText(t)</MudText>
+                            }
+                        </div>
                     </div>
                 </MudListItem>
             }
@@ -51,6 +59,22 @@ else
 
     /// <summary>Names each transaction's account (when there are several).</summary>
     [Parameter] public bool ShowAccount { get; set; }
+
+    private static string CategoryText(Transaction t) => t.Category?.Name ?? t.CategorySource switch
+    {
+        CategorySource.Unclear => "Unklar",
+        _ when t.Status == TransactionStatus.Pending => "",
+        _ => "Ohne Kategorie",
+    };
+
+    private async Task Edit(Transaction t)
+    {
+        // Pending bookings are replaced by their booking at the next sync: nothing to keep a category on yet.
+        if (t.Status == TransactionStatus.Pending || t.TransferAccountId is not null) return;
+        await Dialogs.ShowAsync<CategoryDialog>("Kategorie",
+            new DialogParameters<CategoryDialog> { { x => x.Transaction, t } },
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+    }
 
     private static string AmountClass(Transaction t) =>
         t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in";

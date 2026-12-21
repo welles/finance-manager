@@ -1,0 +1,72 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services
+@inject CategoryService Categories
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.subtitle1">@(Transaction.CounterpartyName ?? Transaction.BankTransactionCode ?? "Unbekannt")</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    @Format.SignedMoney(Transaction.Amount, Transaction.Currency) · @Transaction.BookingDate.ToString("d. MMMM yyyy", Format.German)
+                </MudText>
+                @if (!string.IsNullOrEmpty(Transaction.RemittanceInformation))
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@Transaction.RemittanceInformation</MudText>
+                }
+            </MudStack>
+            <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
+                <MudSelectItem T="int?" Value="null">Keine</MudSelectItem>
+                @foreach (var category in _categories)
+                {
+                    <MudSelectItem T="int?" Value="category.Id">@category.Name</MudSelectItem>
+                }
+            </MudSelect>
+            @if (_key is not null)
+            {
+                <MudCheckBox T="bool" @bind-Value="_remember" Dense="true" Color="Color.Primary"
+                             Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
+            }
+            @if (Transaction.CategorySource == CategorySource.Ai)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Von Claude vorgeschlagen.</MudText>
+            }
+            else if (Transaction.CategorySource == CategorySource.Rule)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Aus einer gemerkten Zuordnung.</MudText>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Abbrechen</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_busy" OnClick="Save">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
+    [Parameter, EditorRequired] public Transaction Transaction { get; set; } = null!;
+
+    private List<Category> _categories = [];
+    private int? _categoryId;
+    private string? _key;
+    private bool _remember;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _categories = await Categories.GetCategoriesAsync();
+        _categoryId = Transaction.CategoryId;
+        _key = CounterpartyKey.For(Transaction);
+        _remember = _key is not null && CounterpartyKey.SuggestRule(_key);
+    }
+
+    private async Task Save()
+    {
+        _busy = true;
+        await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
+        Snackbar.Add(_remember && _categoryId is not null ? "Gespeichert und für künftige Buchungen gemerkt" : "Gespeichert", Severity.Success);
+        Dialog.Close(DialogResult.Ok(_categoryId));
+    }
+}

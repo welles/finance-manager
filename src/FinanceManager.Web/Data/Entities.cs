@@ -140,7 +140,63 @@ public sealed class Transaction
     public int? TransferAccountId { get; set; }
     public Account? TransferAccount { get; set; }
 
+    public int? CategoryId { get; set; }
+    public Category? Category { get; set; }
+
+    /// <summary>Who set <see cref="CategoryId"/>; a choice of the user is never overwritten.</summary>
+    public CategorySource CategorySource { get; set; }
+
     public decimal Amount => AmountMinor / 100m;
+}
+
+public enum CategorySource
+{
+    None,
+
+    /// <summary>A rule the user made by correcting a booking of the same counterparty.</summary>
+    Rule,
+
+    /// <summary>Claude's suggestion.</summary>
+    Ai,
+
+    /// <summary>Chosen by the user for this booking.</summary>
+    User,
+
+    /// <summary>Claude was asked and found no fitting category; not asked again.</summary>
+    Unclear,
+}
+
+/// <summary>What a booking was for (Wohnen, Lebensmittel, ...). The user can rename, add and delete them.</summary>
+public sealed class Category
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+
+    /// <summary>What belongs here, for Claude; optional.</summary>
+    public string? Description { get; set; }
+
+    public int SortOrder { get; set; }
+}
+
+/// <summary>Learnt from a correction: bookings with this counterparty (and direction) get this category without
+/// asking Claude.</summary>
+public sealed class CategoryRule
+{
+    public int Id { get; set; }
+
+    /// <summary>The counterparty: IBAN, else the name reduced to letters (see <see cref="Services.CounterpartyKey"/>).</summary>
+    public required string Counterparty { get; set; }
+
+    /// <summary>Money coming in (refunds of a shop) and going out are told apart.</summary>
+    public bool Incoming { get; set; }
+
+    public int CategoryId { get; set; }
+    public Category Category { get; set; } = null!;
+
+    /// <summary>Shown in the settings: the name as the bank wrote it.</summary>
+    public string? Label { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public enum TransactionStatus

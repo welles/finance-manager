@@ -1,0 +1,133 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Anthropic;
+using Anthropic.Models.Beta.Messages;
+using Microsoft.Extensions.Options;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>One booking as Claude sees it: no IBAN, no account, no date beyond what the purpose says.</summary>
+public sealed record ClassificationItem(int Id, decimal Amount, string? Counterparty, string? Purpose, string? BankCode);
+
+public sealed record CategoryInfo(string Name, string? Description);
+
+/// <summary>Sorts bookings into categories. Returns the category name per item id; <see cref="Unclear"/> where none fits.</summary>
+public interface ICategoryClassifier
+{
+    const string Unclear = "?";
+
+    bool IsConfigured { get; }
+
+    Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
+        IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct);
+}
+
+/// <summary>Claude with structured output: one request per batch, the answer constrained to the category names.</summary>
+public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, ILogger<ClaudeCategoryClassifier> log) : ICategoryClassifier
+{
+    private const string Instructions = """
+        You sort the bank bookings of a private person in Germany into the categories given. For each booking pick
+        the one category that fits best, by its exact name. The counterparty is the merchant, employer, landlord or
+        person; card payments often carry the merchant with a city or terminal number, and payment services such as
+        PayPal name the actual merchant in the purpose. Positive amounts are money coming in, negative money going out.
+        Answer "?" for a booking when no category fits or the text does not tell what it was for; do not guess.
+        """;
+
+    private AnthropicClient? _client;
+
+    public bool IsConfigured => options.Value.IsConfigured;
+
+    public async Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
+        IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct)
+    {
+        var o = options.Value;
+        if (!o.IsConfigured) throw new InvalidOperationException("No Claude API key configured.");
+        _client ??= new AnthropicClient { ApiKey = o.ApiKey };
+        var names = categories.Select(c => c.Name).ToList();
+
+        var response = await _client.Beta.Messages.Create(new MessageCreateParams
+        {
+            Model = o.Model,
+            MaxTokens = 16000,
+            // A decline by a safety classifier is served again by a fallback model inside the same call.
+            Betas = ["server-side-fallback-2026-07-01"],
+            Fallbacks = new Default(),
+            System = Instructions,
+            OutputConfig = new BetaOutputConfig
+            {
+                Effort = Enum.Parse<Effort>(o.Effort, ignoreCase: true),
+                Format = new BetaJsonOutputFormat { Schema = Schema(names) },
+            },
+            Messages = [new BetaUserMessageParam { Content = Prompt(categories, items) }],
+        }, ct);
+
+        if (response.StopReason == "refusal")
+            throw new InvalidOperationException("Claude declined the request.");
+        var text = string.Concat(response.Content.Select(b => b.TryPickText(out var t) ? t.Text : ""));
+        var result = Parse(text, items, names);
+        log.LogInformation("Claude sorted {Count} bookings ({Input} input, {Output} output tokens)",
+            result.Count, response.Usage.InputTokens, response.Usage.OutputTokens);
+        return result;
+    }
+
+    internal static string Prompt(IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items)
+    {
+        var sb = new StringBuilder("Categories:\n");
+        foreach (var c in categories) sb.Append("- ").Append(c.Name).Append(c.Description is { } d ? ": " + d : "").Append('\n');
+        sb.Append("\nBookings (JSON lines):\n");
+        foreach (var i in items)
+        {
+            sb.Append(JsonSerializer.Serialize(new
+            {
+                id = i.Id,
+                amount = i.Amount.ToString("0.00", CultureInfo.InvariantCulture),
+                counterparty = i.Counterparty,
+                purpose = i.Purpose is { Length: > 300 } p ? p[..300] : i.Purpose,
+                kind = i.BankCode,
+            })).Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    internal static Dictionary<string, JsonElement> Schema(IReadOnlyList<string> names) => new()
+    {
+        ["type"] = JsonSerializer.SerializeToElement("object"),
+        ["properties"] = JsonSerializer.SerializeToElement(new
+        {
+            results = new
+            {
+                type = "array",
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        id = new { type = "integer" },
+                        category = new { type = "string", @enum = names.Append(ICategoryClassifier.Unclear).ToArray() },
+                    },
+                    required = new[] { "id", "category" },
+                    additionalProperties = false,
+                },
+            },
+        }),
+        ["required"] = JsonSerializer.SerializeToElement(new[] { "results" }),
+        ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
+    };
+
+    /// <summary>Only ids that were asked and names that exist; anything else is dropped (asked again next run).</summary>
+    internal static Dictionary<int, string> Parse(string json, IReadOnlyList<ClassificationItem> items, IReadOnlyList<string> names)
+    {
+        var asked = items.Select(i => i.Id).ToHashSet();
+        var valid = names.Append(ICategoryClassifier.Unclear).ToHashSet();
+        var result = new Dictionary<int, string>();
+        using var doc = JsonDocument.Parse(json);
+        foreach (var r in doc.RootElement.GetProperty("results").EnumerateArray())
+        {
+            if (r.TryGetProperty("id", out var id) && id.TryGetInt32(out var n) && asked.Contains(n)
+                && r.TryGetProperty("category", out var c) && c.GetString() is { } name && valid.Contains(name))
+                result[n] = name;
+        }
+        return result;
+    }
+}

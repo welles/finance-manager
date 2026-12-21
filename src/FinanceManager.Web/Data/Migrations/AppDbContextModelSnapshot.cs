@@ -152,6 +152,64 @@ namespace FinanceManager.Web.Data.Migrations
                     b.ToTable("connections", (string)null);
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.Category", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("categories", (string)null);
+                });
+
+            modelBuilder.Entity("FinanceManager.Web.Data.CategoryRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Counterparty")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Incoming")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("Counterparty", "Incoming")
+                        .IsUnique();
+
+                    b.ToTable("category_rules", (string)null);
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.Notification", b =>
                 {
                     b.Property<int>("Id")
@@ -255,6 +313,14 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<DateOnly>("BookingDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CategorySource")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CounterpartyIban")
                         .HasColumnType("TEXT");
 
@@ -296,6 +362,8 @@ namespace FinanceManager.Web.Data.Migrations
 
                     b.HasIndex("BookingDate");
 
+                    b.HasIndex("CategoryId");
+
                     b.HasIndex("TransferAccountId");
 
                     b.HasIndex("AccountId", "ExternalId")
@@ -314,6 +382,17 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Navigation("Connection");
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.CategoryRule", b =>
+                {
+                    b.HasOne("FinanceManager.Web.Data.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.Transaction", b =>
                 {
                     b.HasOne("FinanceManager.Web.Data.Account", "Account")
@@ -322,12 +401,19 @@ namespace FinanceManager.Web.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("FinanceManager.Web.Data.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("FinanceManager.Web.Data.Account", "TransferAccount")
                         .WithMany()
                         .HasForeignKey("TransferAccountId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Account");
+
+                    b.Navigation("Category");
 
                     b.Navigation("TransferAccount");
                 });

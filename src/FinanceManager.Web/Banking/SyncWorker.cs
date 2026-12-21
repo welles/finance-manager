@@ -6,11 +6,12 @@ using Microsoft.Extensions.Options;
 namespace FinanceManager.Web.Banking;
 
 /// <summary>Runs the sync every <see cref="SyncOptions.Interval"/> after the last one, and right away when asked;
-/// checks the reminders at start and after every sync.</summary>
+/// sorts new bookings and checks the reminders at start and after every sync.</summary>
 public sealed class SyncWorker(
     SyncService sync,
     SyncTrigger trigger,
     ReminderService reminders,
+    FinanceManager.Web.Services.Categorizer categorizer,
     IDbContextFactory<AppDbContext> dbFactory,
     IOptions<SyncOptions> options,
     TimeProvider time,
@@ -24,6 +25,7 @@ public sealed class SyncWorker(
         if (!options.Value.Enabled) return;
         while (!stoppingToken.IsCancellationRequested)
         {
+            await CategorizeAsync(stoppingToken);
             await CheckRemindersAsync(stoppingToken);
             var delay = await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
@@ -43,6 +45,19 @@ public sealed class SyncWorker(
             {
                 log.LogError(e, "Sync crashed");
             }
+        }
+    }
+
+    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run.</summary>
+    private async Task CategorizeAsync(CancellationToken ct)
+    {
+        try
+        {
+            await categorizer.RunAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Categorising failed");
         }
     }
 

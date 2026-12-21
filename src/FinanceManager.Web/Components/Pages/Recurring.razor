@@ -1,0 +1,76 @@
+@page "/recurring"
+@using FinanceManager.Web.Services
+@inject RecurringPayments Finder
+@inject TimeProvider Time
+
+<PageTitle>Fixkosten · Finanzen</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Fixkosten & Abos</MudText>
+
+@if (_payments is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_payments.Count == 0)
+{
+    <MudText Class="mud-text-secondary">
+        Noch keine regelmäßigen Zahlungen erkannt. Dafür braucht es mindestens drei Zahlungen an dieselbe Gegenpartei in
+        festen Abständen (monatlich, vierteljährlich, halbjährlich oder jährlich).
+    </MudText>
+}
+else
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="0" Outlined="true">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Pro Monat</MudText>
+        <MudText Typo="Typo.h4" Class="fm-figure">@Format.Money(_payments.Sum(p => p.MonthlyCost))</MudText>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+            @_payments.Count regelmäßige Zahlungen · @Format.Money(_payments.Sum(p => p.YearlyCost)) im Jahr
+        </MudText>
+    </MudPaper>
+    <MudPaper Elevation="0" Outlined="true">
+        <MudList T="string" Dense="true" ReadOnly="true" Padding="false">
+            @foreach (var (p, i) in _payments.Select((p, i) => (p, i)))
+            {
+                @if (i > 0)
+                {
+                    <MudDivider />
+                }
+                <MudListItem T="string">
+                    <div class="fm-transaction">
+                        <div class="fm-transaction-text">
+                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.Label</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
+                                @Name(p.Interval) · zuletzt @p.LastDate.ToString("d. MMM yyyy", Format.German) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)@(p.Category is { } c ? " · " + c : "")
+                            </MudText>
+                            @if (p.Increased)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning">Teurer geworden: vorher @Format.Money(p.PreviousAmount!.Value)</MudText>
+                            }
+                        </div>
+                        <div class="fm-transaction-side">
+                            <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(p.LastAmount)</MudText>
+                            @if (p.Interval != Interval.Monthly)
+                            {
+                                <MudText Typo="Typo.caption" Class="fm-category">@Format.Money(p.MonthlyCost) / Monat</MudText>
+                            }
+                        </div>
+                    </div>
+                </MudListItem>
+            }
+        </MudList>
+    </MudPaper>
+}
+
+@code {
+    private List<RecurringPayment>? _payments;
+
+    protected override async Task OnInitializedAsync() => _payments = await Finder.FindAsync();
+
+    private static string Name(Interval interval) => interval switch
+    {
+        Interval.Monthly => "monatlich",
+        Interval.Quarterly => "vierteljährlich",
+        Interval.HalfYearly => "halbjährlich",
+        _ => "jährlich",
+    };
+}

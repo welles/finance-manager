@@ -1,0 +1,191 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services
+@inject CategoryService Categories
+@inject Categorizer Categorizer
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+@implements IDisposable
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.Category" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Kategorien</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Sortiert von Claude und deinen Korrekturen</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudStack Spacing="3">
+            @if (!Categorizer.ClaudeConfigured)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    Claude ist nicht eingerichtet (<code>Anthropic__ApiKey</code> fehlt): Neue Buchungen werden nur über
+                    gemerkte Zuordnungen sortiert.
+                </MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2">
+                    Claude ordnet neue Buchungen nach jedem Abruf zu und bekommt dafür nur Betrag, Gegenpartei und
+                    Verwendungszweck. Tippe eine Buchung an, um die Kategorie zu ändern; auf Wunsch gilt sie dann für alle
+                    Buchungen dieser Gegenpartei.
+                    @if (_open > 0)
+                    {
+                        <span> Noch @_open Buchungen ohne Kategorie.</span>
+                    }
+                </MudText>
+            }
+
+            <MudList T="string" Dense="true" Padding="false">
+                @foreach (var category in _categories)
+                {
+                    <MudListItem T="string">
+                        @if (_editing?.Id == category.Id)
+                        {
+                            <CategoryForm Draft="_editing" Busy="_busy" OnSave="Save" OnCancel="() => _editing = null" />
+                        }
+                        else
+                        {
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.body2">@category.Name</MudText>
+                                    @if (category.Description is { } description)
+                                    {
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@description</MudText>
+                                    }
+                                </MudStack>
+                                <MudStack Row="true" Spacing="0">
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{category.Name} bearbeiten")"
+                                                   OnClick="() => _editing = new CategoryForm.Model { Id = category.Id, Name = category.Name, Description = category.Description }" />
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="@($"{category.Name} löschen")"
+                                                   Disabled="_busy" OnClick="() => Delete(category)" />
+                                </MudStack>
+                            </MudStack>
+                        }
+                    </MudListItem>
+                }
+            </MudList>
+            @if (_editing is { Id: null })
+            {
+                <CategoryForm Draft="_editing" Busy="_busy" OnSave="Save" OnCancel="() => _editing = null" />
+            }
+
+            @if (_rules.Count > 0)
+            {
+                <MudText Typo="Typo.subtitle2" Class="mt-2">Gemerkte Zuordnungen</MudText>
+                <MudList T="string" Dense="true" Padding="false">
+                    @foreach (var rule in _rules)
+                    {
+                        <MudListItem T="string">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.body2">
+                                    @(rule.Label ?? rule.Counterparty) @(rule.Incoming ? "(Eingänge)" : "") → @rule.Category.Name
+                                </MudText>
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="Zuordnung löschen"
+                                               Disabled="_busy" OnClick="() => DeleteRule(rule)" />
+                            </MudStack>
+                        </MudListItem>
+                    }
+                </MudList>
+            }
+        </MudStack>
+    </MudCardContent>
+    <MudCardActions Class="flex-wrap gap-2 px-4 pb-4">
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Add" Disabled="_busy"
+                   OnClick="() => _editing = new CategoryForm.Model()">Kategorie hinzufügen</MudButton>
+        @if (Categorizer.ClaudeConfigured && _open > 0)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AutoAwesome" Disabled="_busy"
+                       OnClick="Run">Jetzt zuordnen</MudButton>
+        }
+    </MudCardActions>
+</MudCard>
+
+@code {
+    private List<Category> _categories = [];
+    private List<CategoryRule> _rules = [];
+    private CategoryForm.Model? _editing;
+    private int _open;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Categories.Changed += OnChanged;
+    }
+
+    private async Task LoadAsync()
+    {
+        _categories = await Categories.GetCategoriesAsync();
+        _rules = await Categories.GetRulesAsync();
+        _open = await Categorizer.CountOpenAsync();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Categories.Changed -= OnChanged;
+
+    private async Task Save(CategoryForm.Model draft)
+    {
+        _busy = true;
+        try
+        {
+            await Categories.SaveCategoryAsync(draft.Id, draft.Name ?? "", draft.Description);
+            _editing = null;
+            await LoadAsync();
+        }
+        catch (ArgumentException e)
+        {
+            Snackbar.Add(e.Message.Split(" (Parameter")[0], Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Delete(Category category)
+    {
+        var confirmed = await Dialogs.ShowMessageBoxAsync("Kategorie löschen",
+            $"„{category.Name}“ löschen? Ihre Buchungen werden neu zugeordnet; wo du sie selbst gewählt hast, bleiben sie ohne Kategorie.",
+            yesText: "Löschen", cancelText: "Abbrechen");
+        if (confirmed != true) return;
+        _busy = true;
+        await Categories.DeleteCategoryAsync(category.Id);
+        await LoadAsync();
+        _busy = false;
+        Snackbar.Add($"„{category.Name}“ gelöscht; ihre Buchungen werden neu zugeordnet", Severity.Success);
+    }
+
+    private async Task DeleteRule(CategoryRule rule)
+    {
+        _busy = true;
+        await Categories.DeleteRuleAsync(rule.Id);
+        await LoadAsync();
+        _busy = false;
+    }
+
+    private async Task Run()
+    {
+        _busy = true;
+        try
+        {
+            var result = await Categorizer.RunAsync();
+            Snackbar.Add(result.Error is { } error
+                ? "Zuordnen fehlgeschlagen: " + error
+                : $"{result.ByClaude + result.ByRule} Buchungen zugeordnet" + (result.Left > 0 ? $", {result.Left} offen" : ""),
+                result.Error is null ? Severity.Success : Severity.Error);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

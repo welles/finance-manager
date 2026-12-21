@@ -4,6 +4,7 @@
 @using FinanceManager.Web.Services
 @inject TransactionQueries Queries
 @inject AccountService Accounts
+@inject CategoryService Categories
 @inject SyncService SyncService
 @implements IDisposable
 
@@ -27,6 +28,15 @@
             }
         </MudSelect>
     }
+    <MudSelect T="int?" Value="_categoryId" ValueChanged="FilterCategory" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Dense="true" Style="min-width: 180px; max-width: 260px" aria-label="Kategorie">
+        <MudSelectItem T="int?" Value="null">Alle Kategorien</MudSelectItem>
+        <MudSelectItem T="int?" Value="TransactionQueries.WithoutCategory">Ohne Kategorie</MudSelectItem>
+        @foreach (var category in _categories)
+        {
+            <MudSelectItem T="int?" Value="category.Id">@category.Name</MudSelectItem>
+        }
+    </MudSelect>
 </MudStack>
 
 <MudPaper Elevation="0" Outlined="true">
@@ -46,18 +56,28 @@
     private bool _hasMore;
     private List<Account> _accounts = [];
     private int? _accountId;
+    private List<Category> _categories = [];
+    private int? _categoryId;
 
     protected override async Task OnInitializedAsync()
     {
         _accounts = await Accounts.GetAccountsAsync();
+        _categories = await Categories.GetCategoriesAsync();
         await Reload();
         SyncService.Completed += OnSyncCompleted;
         Accounts.Changed += OnSyncCompleted;
+        Categories.Changed += OnSyncCompleted;
     }
 
     private async Task Search(string? value)
     {
         _search = value;
+        await Reload();
+    }
+
+    private async Task FilterCategory(int? categoryId)
+    {
+        _categoryId = categoryId;
         await Reload();
     }
 
@@ -69,7 +89,7 @@
 
     private async Task Reload()
     {
-        var page = await Queries.SearchAsync(_search, 0, PageSize + 1, _accountId);
+        var page = await Queries.SearchAsync(_search, 0, PageSize + 1, _accountId, _categoryId);
         _transactions.Clear();
         _transactions.AddRange(page.Take(PageSize));
         _hasMore = page.Count > PageSize;
@@ -77,7 +97,7 @@
 
     private async Task LoadMore()
     {
-        var page = await Queries.SearchAsync(_search, _transactions.Count, PageSize + 1, _accountId);
+        var page = await Queries.SearchAsync(_search, _transactions.Count, PageSize + 1, _accountId, _categoryId);
         _transactions.AddRange(page.Take(PageSize));
         _hasMore = page.Count > PageSize;
     }
@@ -86,6 +106,7 @@
     private void OnSyncCompleted() => _ = InvokeAsync(async () =>
     {
         _accounts = await Accounts.GetAccountsAsync();
+        _categories = await Categories.GetCategoriesAsync();
         await Reload();
         StateHasChanged();
     });
@@ -94,5 +115,6 @@
     {
         SyncService.Completed -= OnSyncCompleted;
         Accounts.Changed -= OnSyncCompleted;
+        Categories.Changed -= OnSyncCompleted;
     }
 }

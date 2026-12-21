@@ -9,6 +9,7 @@ public sealed class WebAppTests
     [InlineData("/transactions", "Buchungen")]
     [InlineData("/settings", "Einstellungen")]
     [InlineData("/notifications", "Mitteilungen")]
+    [InlineData("/recurring", "Fixkosten")]
     public async Task Pages_render(string path, string heading)
     {
         await using var server = new TestServer();

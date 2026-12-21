@@ -5,6 +5,7 @@
 @inject TransactionQueries Queries
 @inject SyncService SyncService
 @inject AccountService Accounts
+@inject CategoryService Categories
 @inject TimeProvider Time
 @implements IDisposable
 
@@ -90,6 +91,7 @@ else
         _overview = await Queries.GetOverviewAsync();
         SyncService.Completed += OnSyncCompleted;
         Accounts.Changed += OnSyncCompleted;
+        Categories.Changed += OnSyncCompleted;
     }
 
     private void OnSyncCompleted() => _ = InvokeAsync(async () =>
@@ -102,5 +104,6 @@ else
     {
         SyncService.Completed -= OnSyncCompleted;
         Accounts.Changed -= OnSyncCompleted;
+        Categories.Changed -= OnSyncCompleted;
     }
 }
