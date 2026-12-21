@@ -47,6 +47,8 @@ public sealed class WebPushCryptoTests
     [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1", "Safari auf iPhone")]
     [InlineData("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", "Edge auf Windows")]
     [InlineData("Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0", "Firefox auf Linux")]
+    // iPadOS sends a Mac user agent; app.js puts "iPad" in when the "Mac" has a touch screen.
+    [InlineData("Mozilla/5.0 (iPad; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15", "Safari auf iPad")]
     [InlineData(null, "Unbekanntes Gerät")]
     public void Devices_get_readable_names(string? userAgent, string expected) =>
         Assert.Equal(expected, NotificationService.DeviceName(userAgent));
@@ -329,11 +331,15 @@ public sealed class NotificationServiceTests : IAsyncDisposable
         Service.Changed += () => changes++;
 
         Assert.Equal(2, await Service.CountUnreadAsync());
-        Assert.Equal(["B", "A"], (await Service.GetLatestAsync(10)).Select(n => n.Title));
-        await Service.MarkAllReadAsync();
-        await Service.MarkAllReadAsync();
+        var shown = await Service.GetLatestAsync(10);
+        Assert.Equal(["B", "A"], shown.Select(n => n.Title));
+        await Service.NotifyAsync(null, "C", "arrived after the page loaded", null);
+        changes = 0;
+        await Service.MarkReadAsync(shown.Select(n => n.Id).ToList());
+        await Service.MarkReadAsync(shown.Select(n => n.Id).ToList());
 
-        Assert.Equal((0, 1), (await Service.CountUnreadAsync(), changes));
+        // Only what was shown is read.
+        Assert.Equal((1, 1), (await Service.CountUnreadAsync(), changes));
     }
 
     [Fact]

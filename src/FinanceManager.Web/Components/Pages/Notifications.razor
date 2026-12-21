@@ -54,12 +54,13 @@ else
     }
 
     // Read once seen in the interactive page (OnAfterRender does not run while prerendering), after the first render
-    // that shows the loaded list; stays highlighted until the next visit.
+    // that shows the loaded list, and only what it showed. Messages arriving while the page is open (perhaps in a tab
+    // nobody looks at) stay unread until the next visit; all stay highlighted until then.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (_items is null || _marked) return;
         _marked = true;
-        if (_items.Any(n => n.ReadAt is null)) await Service.MarkAllReadAsync();
+        await Service.MarkReadAsync(_items.Where(n => n.ReadAt is null).Select(n => n.Id).ToList());
     }
 
     private async Task LoadAsync()
@@ -72,8 +73,6 @@ else
     {
         await LoadAsync();
         StateHasChanged();
-        // New messages while the page is open are seen right away.
-        if (_marked && _items!.Any(n => n.ReadAt is null)) await Service.MarkAllReadAsync();
     });
 
     public void Dispose() => Service.Changed -= OnChanged;
