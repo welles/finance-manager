@@ -101,3 +101,60 @@ window.fmPush = (() => {
     },
   };
 })();
+
+// Chart tooltips: any element with data-tip (lines separated by "\n"; a line starting with "#1 " or "#2 " gets a key
+// in that series' color). Shown on hover and keyboard focus; text is set with textContent only.
+(() => {
+  let tip = null;
+
+  function show(el, x, y) {
+    const viz = el.closest(".fm-viz");
+    if (!viz) return;
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "fm-tip";
+      tip.setAttribute("role", "tooltip");
+    }
+    if (tip.parentElement !== viz) viz.appendChild(tip); // inherits the chart's light or dark colors
+    tip.replaceChildren(
+      ...el.dataset.tip.split("\n").map((line) => {
+        const row = document.createElement("div");
+        row.className = "fm-tip-row";
+        const key = /^#([12]) /.exec(line);
+        if (key) {
+          const stroke = document.createElement("span");
+          stroke.className = "fm-tip-key";
+          stroke.style.background = `var(--series-${key[1]})`;
+          row.appendChild(stroke);
+          line = line.slice(3);
+        }
+        row.appendChild(document.createTextNode(line));
+        return row;
+      }),
+    );
+    tip.style.display = "block";
+    const box = tip.getBoundingClientRect();
+    const left = Math.min(Math.max(8, x + 12), window.innerWidth - box.width - 8);
+    const top = y - box.height - 12 < 8 ? y + 16 : y - box.height - 12;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
+  function hide() {
+    if (tip) tip.style.display = "none";
+  }
+
+  document.addEventListener("pointermove", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (el) show(el, e.clientX, e.clientY);
+    else hide();
+  });
+  document.addEventListener("pointerleave", hide);
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (!el) return hide();
+    const r = el.getBoundingClientRect();
+    show(el, r.left + r.width / 2, r.top);
+  });
+  document.addEventListener("focusout", hide);
+})();

@@ -29,6 +29,7 @@ builder.Services.AddSingleton<FinanceManager.Web.Services.ICategoryClassifier, F
 builder.Services.AddSingleton<FinanceManager.Web.Services.CategoryService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.Categorizer>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.DashboardQueries>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();

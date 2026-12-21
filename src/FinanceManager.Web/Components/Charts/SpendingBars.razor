@@ -1,0 +1,45 @@
+@using FinanceManager.Web.Services
+@using FinanceManager.Web.Components.Shared
+
+@* Ranked horizontal bars, largest first, one hue: compare the categories of one month. *@
+<div class="fm-viz">
+    <p class="fm-viz-title">Ausgaben nach Kategorie</p>
+    <p class="fm-viz-sub">@Month.ToString("MMMM yyyy", Format.German), Erstattungen abgezogen</p>
+    @{ var shown = Spending.Where(s => s.Amount > 0).ToList(); }
+    @if (shown.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">Keine Ausgaben in diesem Monat.</MudText>
+    }
+    else
+    {
+        var max = shown.Max(s => s.Amount);
+        <div class="fm-rows">
+            @foreach (var s in shown)
+            {
+                <div class="fm-row" tabindex="0"
+                     data-tip="@($"{Format.Money(s.Amount)}\n{s.Name}\nØ der 3 Monate davor: {Format.Money(s.Average)}")">
+                    <span class="fm-row-name">@s.Name</span>
+                    <div class="fm-row-bar"><div class="fm-bar" style="width: @ChartMath.Pct(s.Amount / max * 100)"></div></div>
+                    <span class="fm-row-figure">@Format.Money(s.Amount)</span>
+                </div>
+            }
+        </div>
+        <details>
+            <summary>Als Tabelle</summary>
+            <table>
+                <thead><tr><th>Kategorie</th><th>Ausgaben</th><th>Ø 3 Monate davor</th></tr></thead>
+                <tbody>
+                    @foreach (var s in shown)
+                    {
+                        <tr><td>@s.Name</td><td>@Format.Money(s.Amount)</td><td>@Format.Money(s.Average)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </details>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CategorySpending> Spending { get; set; } = [];
+    [Parameter] public DateOnly Month { get; set; }
+}

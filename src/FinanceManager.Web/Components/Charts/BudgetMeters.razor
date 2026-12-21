@@ -1,0 +1,53 @@
+@using FinanceManager.Web.Services
+@using FinanceManager.Web.Components.Shared
+
+@* Meter list: per category the share of its monthly budget; state carried by icon and text as well as color. *@
+<div class="fm-viz">
+    <p class="fm-viz-title">Budgets</p>
+    <p class="fm-viz-sub">@Month.ToString("MMMM yyyy", Format.German)</p>
+    @if (!Budgets.Any())
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">
+            Noch keine Budgets. Setze sie unter <MudLink Href="settings" Typo="Typo.body2">Einstellungen → Kategorien</MudLink>.
+        </MudText>
+    }
+    else
+    {
+        <div class="fm-rows">
+            @foreach (var b in Budgets.OrderByDescending(b => b.Amount / b.Budget!.Value))
+            {
+                var share = b.Amount / b.Budget!.Value * 100;
+                var state = share > 100 ? "fm-over" : share >= 80 ? "fm-warn" : "";
+                <div class="fm-row" tabindex="0"
+                     data-tip="@($"{Format.Money(b.Amount)} von {Format.Money(b.Budget!.Value)}\n{b.Name}\n{share:0} % verbraucht")">
+                    <span class="fm-row-name">@b.Name</span>
+                    <div class="fm-row-bar">
+                        <div class="fm-meter"><div class="@state" style="width: @ChartMath.Pct(Math.Clamp(share, 0, 100))"></div></div>
+                    </div>
+                    <span class="fm-row-figure">@Format.Money(b.Amount) / @Format.Money(b.Budget!.Value)</span>
+                </div>
+                <div class="fm-status" style="margin-top: -6px">
+                    @if (share > 100)
+                    {
+                        <MudIcon Icon="@Icons.Material.Filled.Error" Size="Size.Small" Style="color: var(--status-critical)" />
+                        <span>Überschritten um @Format.Money(b.Amount - b.Budget!.Value)</span>
+                    }
+                    else if (share >= 80)
+                    {
+                        <MudIcon Icon="@Icons.Material.Filled.Warning" Size="Size.Small" Style="color: var(--status-warning)" />
+                        <span>Fast ausgeschöpft, noch @Format.Money(b.Budget!.Value - b.Amount)</span>
+                    }
+                    else
+                    {
+                        <span>Noch @Format.Money(b.Budget!.Value - b.Amount) übrig</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<CategorySpending> Budgets { get; set; } = [];
+    [Parameter] public DateOnly Month { get; set; }
+}

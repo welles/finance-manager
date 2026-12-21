@@ -1,0 +1,73 @@
+@using FinanceManager.Web.Services
+@using FinanceManager.Web.Components.Shared
+
+@* Two series (income, expenses) as grouped columns from one baseline: legend plus tooltip per month. *@
+<div class="fm-viz">
+    <p class="fm-viz-title">Einnahmen und Ausgaben</p>
+    <p class="fm-viz-sub">Je Monat, ohne Umbuchungen. Antippen wählt den Monat.</p>
+    <div class="fm-viz-legend">
+        <span><i class="fm-viz-swatch" style="background: var(--series-1)"></i>Einnahmen</span>
+        <span><i class="fm-viz-swatch" style="background: var(--series-2)"></i>Ausgaben</span>
+    </div>
+    @{
+        var ticks = ChartMath.Ticks(0, Math.Max(1, Months.Max(m => Math.Max(m.Income, -m.Expenses))));
+        var hi = ticks[^1];
+    }
+    <div class="fm-plot">
+        @foreach (var t in ticks)
+        {
+            <div class="@(t == 0 ? "fm-grid fm-base" : "fm-grid")" style="top: @ChartMath.Top(t, 0, hi)"></div>
+            @if (t > 0)
+            {
+                <div class="fm-tick" style="top: @ChartMath.Top(t, 0, hi)">@ChartMath.Tick(t)</div>
+            }
+        }
+        <div class="fm-columns">
+            @foreach (var (m, i) in Months.Select((m, i) => (m, i)))
+            {
+                var month = m.Month;
+                <div class="@(m.Month == Selected ? "fm-col-group fm-selected" : "fm-col-group")" tabindex="0" role="button"
+                     aria-label="@Tip(m).Replace("\n", ", ").Replace("#1 ", "").Replace("#2 ", "")" data-tip="@Tip(m)"
+                     @onclick="() => OnSelect.InvokeAsync(month)" @onkeydown="e => Key(e, month)">
+                    <div class="fm-col fm-in" style="height: @ChartMath.Pct(m.Income / hi * 100)"></div>
+                    <div class="fm-col fm-out" style="height: @ChartMath.Pct(-m.Expenses / hi * 100)"></div>
+                </div>
+            }
+        </div>
+        @foreach (var (m, i) in Months.Select((m, i) => (m, i)))
+        {
+            <div class="@(i % 2 == 1 ? "fm-xlabel fm-odd" : "fm-xlabel")" style="left: @ChartMath.Along((i + 0.5m) / Months.Count)">
+                @m.Month.ToString(m.Month.Month == 1 ? "MMM yy" : "MMM", Format.German)
+            </div>
+        }
+    </div>
+    <details>
+        <summary>Als Tabelle</summary>
+        <table>
+            <thead><tr><th>Monat</th><th>Einnahmen</th><th>Ausgaben</th><th>Saldo</th></tr></thead>
+            <tbody>
+                @foreach (var m in Months)
+                {
+                    <tr>
+                        <td>@m.Month.ToString("MMMM yyyy", Format.German)</td>
+                        <td>@Format.Money(m.Income)</td><td>@Format.Money(-m.Expenses)</td><td>@Format.SignedMoney(m.Net)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </details>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MonthFigures> Months { get; set; } = [];
+    [Parameter] public DateOnly Selected { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnSelect { get; set; }
+
+    private static string Tip(MonthFigures m) =>
+        $"{m.Month.ToString("MMMM yyyy", Format.German)}\n#1 {Format.Money(m.Income)} Einnahmen\n#2 {Format.Money(-m.Expenses)} Ausgaben\nSaldo {Format.SignedMoney(m.Net)}";
+
+    private async Task Key(KeyboardEventArgs e, DateOnly month)
+    {
+        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(month);
+    }
+}

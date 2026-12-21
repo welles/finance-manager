@@ -36,7 +36,11 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       to Claude (Opus 5.5, low effort, structured output limited to the category names, server-side refusal fallback)
       with only amount, counterparty, purpose and booking kind; a correction can become a rule for that counterparty
       and direction; recurring payments (monthly to yearly, price increases) are found without AI on *Fixkosten*
-- [ ] **Phase 4 – Dashboard**: balance history, spending by category, month comparison, budgets
+- [x] **Phase 4 – Dashboard**: one month filter for everything; stat tiles (total today, income, expenses, net vs the
+      month before); balance history worked back from today's balances through the bookings; spending by category
+      (refunds subtracted, 3-month average); monthly budgets per category as meters; 12-month income vs expenses.
+      Charts are plain HTML/SVG (labels keep their size on phones), with hover/focus tooltips, a table view each and
+      selected dark colours; transfers between own accounts are left out everywhere
 - [ ] **Phase 5 – Monitoring and assistant**: push alerts (unusual transactions, budgets, price increases, duplicate
       debits), monthly report, chat with tool use over the data
 

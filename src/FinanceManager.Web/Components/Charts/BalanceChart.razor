@@ -1,0 +1,70 @@
+@using FinanceManager.Web.Services
+@using FinanceManager.Web.Components.Shared
+
+@* One series (total balance per day): no legend, the title names it. Area wash at 10%, 2px line, crosshair hover. *@
+<div class="fm-viz">
+    <p class="fm-viz-title">Kontostand</p>
+    <p class="fm-viz-sub">Summe aller Konten am Tagesende</p>
+    @if (Points.Count < 2)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">Noch zu wenig Verlauf für eine Kurve.</MudText>
+    }
+    else
+    {
+        var ticks = ChartMath.Ticks(Points.Min(p => p.Balance), Points.Max(p => p.Balance));
+        decimal lo = ticks[0], hi = ticks[^1];
+        var n = Points.Count;
+        double X(int i) => i * 1000.0 / (n - 1);
+        double Y(decimal v) => (double)((hi - v) / (hi - lo)) * 1000;
+        var line = string.Join(" ", Points.Select((p, i) => $"{(i == 0 ? "M" : "L")}{ChartMath.Num(X(i))},{ChartMath.Num(Y(p.Balance))}"));
+        <div class="fm-plot" role="img" aria-label="@AriaLabel">
+            @foreach (var t in ticks)
+            {
+                <div class="@(t == lo ? "fm-grid fm-base" : "fm-grid")" style="top: @ChartMath.Top(t, lo, hi)"></div>
+                <div class="fm-tick" style="top: @ChartMath.Top(t, lo, hi)">@ChartMath.Tick(t)</div>
+            }
+            <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+                <path d="@(line + " L1000,1000 L0,1000 Z")" fill="var(--series-1)" fill-opacity="0.1" stroke="none" />
+                <path d="@line" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"
+                      vector-effect="non-scaling-stroke" />
+            </svg>
+            @{ var odd = false; }
+            @for (var i = 0; i < n; i++)
+            {
+                if (Points[i].Date.Day != 1) continue;
+                <div class="@(odd ? "fm-xlabel fm-odd" : "fm-xlabel")" style="left: @ChartMath.Along((decimal)i / (n - 1))">
+                    @Points[i].Date.ToString(Points[i].Date.Month == 1 ? "MMM yy" : "MMM", Format.German)
+                </div>
+                odd = !odd;
+            }
+            <div class="fm-endlabel" style="top: @ChartMath.Top(Points[^1].Balance, lo, hi)">@Format.Money(Points[^1].Balance)</div>
+            <div class="fm-hits">
+                @foreach (var p in Points)
+                {
+                    <div class="fm-hit" style="--y: @ChartMath.Top(p.Balance, lo, hi)"
+                         data-tip="@($"{Format.Money(p.Balance)}\n{p.Date.ToString("ddd, d. MMMM yyyy", Format.German)}")"></div>
+                }
+            </div>
+        </div>
+        <details>
+            <summary>Als Tabelle</summary>
+            <table>
+                <thead><tr><th>Monatsende</th><th>Kontostand</th></tr></thead>
+                <tbody>
+                    @foreach (var p in Points.Where((p, i) => i == n - 1 || p.Date.AddDays(1).Day == 1))
+                    {
+                        <tr><td>@p.Date.ToString("d. MMMM yyyy", Format.German)</td><td>@Format.Money(p.Balance)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </details>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BalancePoint> Points { get; set; } = [];
+
+    private string AriaLabel => Points.Count < 2 ? "" :
+        $"Kontostand von {Format.Money(Points[0].Balance)} am {Points[0].Date.ToString("d. MMMM yyyy", Format.German)} " +
+        $"bis {Format.Money(Points[^1].Balance)} am {Points[^1].Date.ToString("d. MMMM yyyy", Format.German)}";
+}

@@ -25,7 +25,8 @@
     </MudDrawer>
     <PushRegistration />
     <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.Large" Class="fm-page">
+        @* fm-dark: the charts take their dark colors with MudBlazor's dark mode (not an automatic flip). *@
+        <MudContainer MaxWidth="MaxWidth.Large" Class="@(_dark ? "fm-page fm-dark" : "fm-page")">
             @Body
         </MudContainer>
     </MudMainContent>

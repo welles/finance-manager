@@ -3,6 +3,7 @@
 @using FinanceManager.Web.Data
 @using FinanceManager.Web.Services
 @inject TransactionQueries Queries
+@inject DashboardQueries Dashboards
 @inject SyncService SyncService
 @inject AccountService Accounts
 @inject CategoryService Categories
@@ -13,7 +14,7 @@
 
 <MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Übersicht</MudText>
 
-@if (_overview is null)
+@if (_overview is null || _dashboard is null)
 {
     <MudProgressLinear Indeterminate="true" />
 }
@@ -26,17 +27,55 @@ else if (!_overview.Connected && _overview.Accounts.Count == 0)
 }
 else
 {
-    <MudGrid Spacing="3">
-        @if (_overview.Accounts.Count > 1 && _overview.Total is { } total)
+    var d = _dashboard;
+    @* The one filter: the month; everything below follows it. *@
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-3">
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="Vormonat" OnClick="() => Select(_month.AddMonths(-1))" />
+        <MudText Typo="Typo.subtitle1" Style="min-width: 9.5em; text-align: center">@_month.ToString("MMMM yyyy", Format.German)</MudText>
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="Nächster Monat" Disabled="@(_month >= ThisMonth)"
+                       OnClick="() => Select(_month.AddMonths(1))" />
+        @if (_month != ThisMonth)
         {
-            <MudItem xs="12">
-                <MudPaper Class="pa-4" Elevation="0" Outlined="true">
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Gesamt</MudText>
-                    <MudText Typo="Typo.h4" Class="fm-figure">@Format.Money(total)</MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@_overview.Accounts.Count Konten</MudText>
+            <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => Select(ThisMonth)">Aktueller Monat</MudButton>
+        }
+    </MudStack>
+
+    <div class="fm-viz">
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="4">
+                <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%">
+                    <div class="fm-tile-label">Gesamt heute</div>
+                    <div class="fm-tile-value fm-tile-hero">@(d.Total is { } total ? Format.Money(total) : "–")</div>
+                    <div class="fm-tile-delta">@_overview.Accounts.Count @(_overview.Accounts.Count == 1 ? "Konto" : "Konten")</div>
                 </MudPaper>
             </MudItem>
-        }
+            <MudItem xs="12" md="8">
+                <MudGrid Spacing="3">
+                    <MudItem xs="12" sm="4"><Tile Label="Einnahmen" Value="@Format.Money(d.Current.Income)" Delta="@Delta(d.Current.Income, d.Previous.Income)" /></MudItem>
+                    <MudItem xs="12" sm="4"><Tile Label="Ausgaben" Value="@Format.Money(-d.Current.Expenses)" Delta="@Delta(-d.Current.Expenses, -d.Previous.Expenses)" /></MudItem>
+                    <MudItem xs="12" sm="4"><Tile Label="Saldo" Value="@Format.SignedMoney(d.Current.Net)" Delta="@Delta(d.Current.Net, d.Previous.Net)" /></MudItem>
+                </MudGrid>
+            </MudItem>
+        </MudGrid>
+    </div>
+
+    <MudGrid Spacing="3" Class="mt-1">
+        <MudItem xs="12">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true"><BalanceChart Points="d.Balance" /></MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%"><SpendingBars Spending="d.Spending" Month="_month" /></MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%"><BudgetMeters Budgets="d.Budgets" Month="_month" /></MudPaper>
+        </MudItem>
+        <MudItem xs="12">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true"><MonthsChart Months="d.Months" Selected="_month" OnSelect="Select" /></MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <MudText Typo="Typo.h6" Class="mt-6 mb-2">Konten</MudText>
+    <MudGrid Spacing="3">
         @foreach (var account in _overview.Accounts)
         {
             <MudItem xs="12" sm="6" md="4">
@@ -49,20 +88,11 @@ else
                             <MudChip T="string" Size="Size.Small" Color="Color.Tertiary" Variant="Variant.Outlined" Class="ma-0 ml-1">Tagesgeld</MudChip>
                         }
                     </MudStack>
-                    <MudText Typo="Typo.h4" Class="fm-figure">@(account.Balance is { } b ? Format.Money(b, account.Currency) : "–")</MudText>
+                    <MudText Typo="Typo.h5" Class="fm-figure">@(account.Balance is { } b ? Format.Money(b, account.Currency) : "–")</MudText>
                     <MudText Typo="Typo.caption" Class="mud-text-secondary">@(account.Iban is { } iban ? Format.Iban(iban) : Format.Kind(account.Kind))</MudText>
                 </MudPaper>
             </MudItem>
         }
-        <MudItem xs="12" sm="6" md="4">
-            <MudPaper Class="pa-4" Elevation="0" Outlined="true">
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Format.German.DateTimeFormat.GetMonthName(Today.Month) · ohne Umbuchungen</MudText>
-                <MudText Typo="Typo.h4" Class="fm-figure">@Format.SignedMoney(_overview.Month.Net)</MudText>
-                <MudText Typo="Typo.caption" Class="mud-text-secondary">
-                    Einnahmen @Format.Money(_overview.Month.Income) · Ausgaben @Format.Money(-_overview.Month.Expenses)
-                </MudText>
-            </MudPaper>
-        </MudItem>
     </MudGrid>
 
     <MudPaper Class="mt-4" Elevation="0" Outlined="true">
@@ -83,27 +113,50 @@ else
 
 @code {
     private Overview? _overview;
+    private Dashboard? _dashboard;
+    private DateOnly _month;
 
-    private DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Time.GetUtcNow(), Time.LocalTimeZone).DateTime);
+    private DateOnly ThisMonth => new(Dashboards.Today.Year, Dashboards.Today.Month, 1);
 
     protected override async Task OnInitializedAsync()
     {
-        _overview = await Queries.GetOverviewAsync();
-        SyncService.Completed += OnSyncCompleted;
-        Accounts.Changed += OnSyncCompleted;
-        Categories.Changed += OnSyncCompleted;
+        _month = ThisMonth;
+        await LoadAsync();
+        SyncService.Completed += OnChanged;
+        Accounts.Changed += OnChanged;
+        Categories.Changed += OnChanged;
     }
 
-    private void OnSyncCompleted() => _ = InvokeAsync(async () =>
+    private async Task LoadAsync()
     {
         _overview = await Queries.GetOverviewAsync();
+        _dashboard = await Dashboards.GetAsync(_month);
+    }
+
+    private async Task Select(DateOnly month)
+    {
+        _month = month > ThisMonth ? ThisMonth : month;
+        _dashboard = await Dashboards.GetAsync(_month);
+    }
+
+    /// <summary>Change against the month before, in text: up or down and by how much.</summary>
+    private string Delta(decimal current, decimal previous)
+    {
+        var name = _month.AddMonths(-1).ToString("MMMM", Format.German);
+        var diff = current - previous;
+        return diff == 0 ? $"wie im {name}" : $"{(diff > 0 ? "↑" : "↓")} {Format.Money(Math.Abs(diff))} ggü. {name}";
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
         StateHasChanged();
     });
 
     public void Dispose()
     {
-        SyncService.Completed -= OnSyncCompleted;
-        Accounts.Changed -= OnSyncCompleted;
-        Categories.Changed -= OnSyncCompleted;
+        SyncService.Completed -= OnChanged;
+        Accounts.Changed -= OnChanged;
+        Categories.Changed -= OnChanged;
     }
 }
