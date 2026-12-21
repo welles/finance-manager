@@ -20,6 +20,9 @@ public sealed class FakeBank : IEnableBankingApi
     public Dictionary<string, List<BankTransaction>> Transactions { get; } = [];
     public Dictionary<string, List<Balance>> Balances { get; } = [];
     public Exception? FailWith { get; set; }
+
+    /// <summary>Returns all transactions regardless of the requested start date, as some banks do.</summary>
+    public bool IgnoreFrom { get; set; }
     private int _sessions;
 
     public Task<IReadOnlyList<Aspsp>> GetAspspsAsync(string country, CancellationToken ct) =>
@@ -59,7 +62,7 @@ public sealed class FakeBank : IEnableBankingApi
         if (FailWith is not null) throw FailWith;
         TransactionRequests.Add((accountUid, from));
         return Task.FromResult<IReadOnlyList<BankTransaction>>(
-            (Transactions.GetValueOrDefault(accountUid) ?? []).Where(t => (t.BookingDate ?? t.ValueDate ?? from) >= from).ToList());
+            (Transactions.GetValueOrDefault(accountUid) ?? []).Where(t => IgnoreFrom || (t.BookingDate ?? t.ValueDate ?? from) >= from).ToList());
     }
 
     public static BankTransaction Debit(string? reference, string amount, string date, string? creditor = null, string status = "BOOK",

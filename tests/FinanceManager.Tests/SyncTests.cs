@@ -167,6 +167,71 @@ public sealed class SyncTests : IAsyncDisposable
         Assert.Equal(ConnectionStatus.Expired, (await db.Connections.SingleAsync()).Status);
     }
 
+    [Fact]
+    public async Task Transactions_older_than_requested_do_not_break_the_sync()
+    {
+        await Connect();
+        _bank.IgnoreFrom = true;
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("old", "1.00", "2026-01-02"), FakeBank.Debit("r1", "2.00", "2026-06-10")];
+        await Sync.SyncAsync();
+        _bank.Transactions["uid-1"].Add(FakeBank.Debit("r2", "3.00", "2026-06-12"));
+
+        var result = await Sync.SyncAsync();
+
+        Assert.Equal((1, (string?)null), (result.Added, result.Error));
+        await using var db = _server.Db();
+        Assert.Equal(3, await db.Transactions.CountAsync());
+    }
+
+    [Fact]
+    public async Task Unchanged_pending_transactions_are_replaced_without_conflict()
+    {
+        await Connect();
+        _bank.Transactions["uid-1"] = [FakeBank.Debit(null, "30.00", "2026-06-14", "Tankstelle", status: "PDNG")];
+        await Sync.SyncAsync();
+        var result = await Sync.SyncAsync();
+
+        Assert.Equal((1, (string?)null), (result.Pending, result.Error));
+        await using var db = _server.Db();
+        Assert.Equal(1, await db.Transactions.CountAsync());
+    }
+
+    [Fact]
+    public async Task The_same_entry_twice_in_one_fetch_is_stored_once()
+    {
+        await Connect();
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "1.00", "2026-06-10"), FakeBank.Debit("r1", "1.00", "2026-06-10")];
+        var result = await Sync.SyncAsync();
+
+        Assert.Equal((1, (string?)null), (result.Added, result.Error));
+    }
+
+    [Fact]
+    public async Task Transactions_without_any_date_are_skipped()
+    {
+        await Connect();
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "1.00", "2026-06-10") with { BookingDate = null, ValueDate = null }];
+        var result = await Sync.SyncAsync();
+
+        Assert.Equal((0, (string?)null), (result.Added, result.Error));
+    }
+
+    [Fact]
+    public async Task Unexpected_errors_are_recorded_and_roll_back()
+    {
+        await Connect();
+        _bank.Transactions["uid-1"] = [FakeBank.Debit(null, "30.00", "2026-06-14", status: "PDNG")];
+        await Sync.SyncAsync();
+        _bank.FailWith = new FormatException("bad amount");
+
+        var result = await Sync.SyncAsync();
+
+        Assert.Equal("Abruf fehlgeschlagen: bad amount", result.Error);
+        await using var db = _server.Db();
+        Assert.Equal(result.Error, (await db.Connections.SingleAsync()).LastSyncError);
+        Assert.Equal(1, await db.Transactions.CountAsync());
+    }
+
     private async Task Connect()
     {
         var connections = _server.Get<BankConnectionService>();

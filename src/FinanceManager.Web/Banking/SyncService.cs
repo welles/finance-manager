@@ -61,8 +61,11 @@ public sealed class SyncService(
         }
 
         int added = 0, updated = 0, pending = 0;
+        // One transaction: replacing the pending entries must not stick when the rest of the sync fails.
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx = null;
         try
         {
+            tx = await db.Database.BeginTransactionAsync(ct);
             foreach (var account in connection.Accounts.Where(a => a.Uid is not null))
             {
                 var (a, u, p) = await SyncAccountAsync(db, account, now, ct);
@@ -73,18 +76,25 @@ public sealed class SyncService(
             connection.LastSyncAt = now;
             connection.LastSyncError = null;
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             log.LogInformation("Sync done: {Added} new, {Updated} updated, {Pending} pending", added, updated, pending);
             return new SyncResult(true, added, updated, pending, null);
         }
-        catch (Exception e) when (e is EnableBankingException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        // Every failure is recorded, so a lasting one shows in the settings instead of a silently stale sync.
+        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
         {
             log.LogWarning(e, "Sync failed");
+            if (tx is not null) await tx.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             var stored = await db.Connections.SingleAsync(c => c.Id == connection.Id, ct);
             stored.LastSyncError = Describe(e);
             if (e is EnableBankingException { SessionGone: true }) stored.Status = ConnectionStatus.Expired;
             await db.SaveChangesAsync(ct);
             return new SyncResult(true, 0, 0, 0, stored.LastSyncError);
+        }
+        finally
+        {
+            if (tx is not null) await tx.DisposeAsync();
         }
     }
 
@@ -109,15 +119,10 @@ public sealed class SyncService(
         }
 
         var fetched = await api.GetTransactionsAsync(account.Uid!, from, ct);
-        var existing = await db.Transactions
-            .Where(t => t.AccountId == account.Id && (t.BookingDate >= from || t.Status == TransactionStatus.Pending))
-            .ToDictionaryAsync(t => t.ExternalId, ct);
 
-        // Pending transactions have no stable identity: the current set replaces the stored one.
-        foreach (var old in existing.Values.Where(t => t.Status == TransactionStatus.Pending)) db.Transactions.Remove(old);
-
-        int added = 0, updated = 0, pending = 0;
+        var mapped = new List<Transaction>();
         var seen = new Dictionary<string, int>();
+        var ids = new HashSet<string>();
         foreach (var t in fetched)
         {
             var status = t.Status?.ToUpperInvariant() switch
@@ -127,29 +132,50 @@ public sealed class SyncService(
                 _ => (TransactionStatus?)null, // cancelled, rejected, scheduled, ...
             };
             if (status is null) continue;
-
-            var mapped = Map(t, account, status.Value, today, now);
-            mapped.ExternalId = ExternalId(t, mapped, seen);
-
-            if (status == TransactionStatus.Pending)
+            if (t.BookingDate is null && t.ValueDate is null && t.TransactionDate is null)
             {
-                db.Transactions.Add(mapped);
+                // Without a date there is no stable identity either; banks normally always send one.
+                log.LogWarning("Skipped a transaction without any date (entry reference {Reference})", t.EntryReference);
+                continue;
+            }
+
+            var transaction = Map(t, account, status.Value, now);
+            transaction.ExternalId = ExternalId(t, transaction, seen);
+            // The same entry twice in one fetch (pages overlapping) is stored once.
+            if (ids.Add(transaction.ExternalId)) mapped.Add(transaction);
+        }
+
+        // Looked up by id, not by date: the bank may return transactions from before the requested start date.
+        var bookedIds = mapped.Where(t => t.Status == TransactionStatus.Booked).Select(t => t.ExternalId).ToList();
+        var existing = await db.Transactions
+            .Where(t => t.AccountId == account.Id && t.Status == TransactionStatus.Booked && bookedIds.Contains(t.ExternalId))
+            .ToDictionaryAsync(t => t.ExternalId, ct);
+
+        // Pending transactions have no stable identity: the current set replaces the stored one.
+        await db.Transactions.Where(t => t.AccountId == account.Id && t.Status == TransactionStatus.Pending).ExecuteDeleteAsync(ct);
+
+        int added = 0, updated = 0, pending = 0;
+        foreach (var transaction in mapped)
+        {
+            if (transaction.Status == TransactionStatus.Pending)
+            {
+                db.Transactions.Add(transaction);
                 pending++;
             }
-            else if (existing.TryGetValue(mapped.ExternalId, out var stored) && stored.Status == TransactionStatus.Booked)
+            else if (existing.TryGetValue(transaction.ExternalId, out var stored))
             {
-                if (Apply(stored, mapped)) { stored.UpdatedAt = now; updated++; }
+                if (Apply(stored, transaction)) { stored.UpdatedAt = now; updated++; }
             }
             else
             {
-                db.Transactions.Add(mapped);
+                db.Transactions.Add(transaction);
                 added++;
             }
         }
         return (added, updated, pending);
     }
 
-    private static Transaction Map(BankTransaction t, Account account, TransactionStatus status, DateOnly today, DateTimeOffset now)
+    private static Transaction Map(BankTransaction t, Account account, TransactionStatus status, DateTimeOffset now)
     {
         var value = decimal.Parse(t.TransactionAmount.Value, NumberStyles.Number, CultureInfo.InvariantCulture);
         var minor = (long)Math.Round(Math.Abs(value) * 100m);
@@ -165,7 +191,7 @@ public sealed class SyncService(
             Status = status,
             AmountMinor = negative ? -minor : minor,
             Currency = t.TransactionAmount.Currency,
-            BookingDate = t.BookingDate ?? t.ValueDate ?? t.TransactionDate ?? today,
+            BookingDate = (t.BookingDate ?? t.ValueDate ?? t.TransactionDate)!.Value,
             ValueDate = t.ValueDate,
             CounterpartyName = counterparty?.Name?.Trim(),
             CounterpartyIban = counterpartyAccount?.Iban,
@@ -214,6 +240,7 @@ public sealed class SyncService(
         EnableBankingException { SessionGone: true } => "Der Zugriff auf das Konto ist abgelaufen oder wurde widerrufen. Bitte neu verbinden.",
         EnableBankingException { Code: "ASPSP_RATE_LIMIT_EXCEEDED" } => "Die Bank lässt gerade keine weiteren Abrufe zu (Tageslimit). Der nächste Abruf folgt automatisch.",
         EnableBankingException b => "Abruf fehlgeschlagen: " + b.Message,
-        _ => "Abruf fehlgeschlagen: Enable Banking ist nicht erreichbar.",
+        HttpRequestException or TaskCanceledException => "Abruf fehlgeschlagen: Enable Banking ist nicht erreichbar.",
+        _ => "Abruf fehlgeschlagen: " + e.Message,
     };
 }
