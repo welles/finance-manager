@@ -50,14 +50,16 @@ public sealed class TransactionPagesTests : IAsyncDisposable
     public async Task Search_matches_counterparty_and_purpose()
     {
         await Seed(("REWE Markt", "Einkauf", -1_00, "2026-06-10"), ("Stadtwerke", "Abschlag Strom", -2_00, "2026-06-11"),
-            ("100% Bank", "x_y", -3_00, "2026-06-12"));
+            ("100% Bank", "x_y", -3_00, "2026-06-12"), ("Ärztekammer", "Beitrag Überweisung", -4_00, "2026-06-09"));
         var queries = _server.Get<TransactionQueries>();
 
         Assert.Equal(["REWE Markt"], (await queries.SearchAsync("rewe", 0, 10)).Select(t => t.CounterpartyName));
         Assert.Equal(["Stadtwerke"], (await queries.SearchAsync("strom", 0, 10)).Select(t => t.CounterpartyName));
         Assert.Equal(["100% Bank"], (await queries.SearchAsync("0%", 0, 10)).Select(t => t.CounterpartyName));
         Assert.Equal(["100% Bank"], (await queries.SearchAsync("x_", 0, 10)).Select(t => t.CounterpartyName));
-        Assert.Equal(3, (await queries.SearchAsync(" ", 0, 10)).Count);
+        Assert.Equal(["Ärztekammer"], (await queries.SearchAsync("ärzte", 0, 10)).Select(t => t.CounterpartyName));
+        Assert.Equal(["Ärztekammer"], (await queries.SearchAsync("BEITRAG ÜBER", 0, 10)).Select(t => t.CounterpartyName));
+        Assert.Equal(4, (await queries.SearchAsync(" ", 0, 10)).Count);
         Assert.Equal(["Stadtwerke"], (await queries.SearchAsync(null, 1, 1)).Select(t => t.CounterpartyName));
     }
 

@@ -8,6 +8,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
 
+    /// <summary>Unicode-aware lower case in queries (see <see cref="SqliteFunctions"/>).</summary>
+    [DbFunction(SqliteFunctions.Lower, IsBuiltIn = false)]
+    public static string? Lower(string? value) => throw new NotSupportedException("Only for queries.");
+
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
         // SQLite cannot compare or order DateTimeOffset; stored as UTC ticks it can.

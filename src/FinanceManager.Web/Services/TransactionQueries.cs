@@ -44,9 +44,9 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         var query = Latest(db);
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var pattern = "%" + search.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
-            query = query.Where(t => EF.Functions.Like(t.CounterpartyName, pattern, "\\")
-                || EF.Functions.Like(t.RemittanceInformation, pattern, "\\"));
+            var text = search.Trim().ToLowerInvariant();
+            query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
+                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }

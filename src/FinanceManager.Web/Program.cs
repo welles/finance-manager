@@ -15,7 +15,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContextFactory<AppDbContext>(o =>
-    o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=/data/finance-manager.db"));
+    o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=/data/finance-manager.db")
+        .AddInterceptors(new SqliteFunctions()));
 builder.Services.Configure<EnableBankingOptions>(builder.Configuration.GetSection(EnableBankingOptions.Section));
 builder.Services.AddHttpClient<IEnableBankingApi, EnableBankingClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton<BankConnectionService>();
