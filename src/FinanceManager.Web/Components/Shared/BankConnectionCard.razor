@@ -1,0 +1,143 @@
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Data
+@inject BankConnectionService Connections
+@inject ISyncTrigger Sync
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject ISnackbar Snackbar
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.AccountBalance" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Bankverbindung</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">C24 über Enable Banking</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        @if (!Connections.IsConfigured)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">
+                Enable Banking ist nicht eingerichtet: <code>EnableBanking__ApplicationId</code> und
+                <code>EnableBanking__PrivateKey</code> (oder <code>EnableBanking__PrivateKeyPath</code>) fehlen.
+            </MudAlert>
+        }
+        else if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else if (_connection is null || _connection.Status != ConnectionStatus.Active)
+        {
+            <MudText>Noch kein Konto verbunden. Die Anmeldung läuft direkt bei C24; die App erhält danach lesenden Zugriff auf Umsätze und Kontostand.</MudText>
+            @if (_connection is not null)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                    Letzte Verbindung @StatusText(_connection.Status).ToLowerInvariant() (@_connection.AspspName).
+                </MudText>
+            }
+        }
+        else
+        {
+            var expiresIn = _connection.ValidUntil - Time.GetUtcNow();
+            <MudStack Spacing="2">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                    <MudChip T="string" Color="Color.Success" Size="Size.Small" Variant="Variant.Outlined">Verbunden</MudChip>
+                    <MudText Typo="Typo.body2">@_connection.AspspName</MudText>
+                </MudStack>
+                @if (_connection.ValidUntil is { } validUntil)
+                {
+                    <MudText Typo="Typo.body2">Zugriff gültig bis <b>@Local(validUntil).ToString("d. MMMM yyyy", Culture)</b></MudText>
+                    @if (expiresIn < TimeSpan.FromDays(14))
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">Der Zugriff läuft bald ab. Erneuere die Verbindung, damit der Abruf weiterläuft.</MudAlert>
+                    }
+                }
+                <MudText Typo="Typo.body2">
+                    Letzter Abruf: @(_connection.LastSyncAt is { } last ? Local(last).ToString("g", Culture) : "noch nie")
+                </MudText>
+                @if (!string.IsNullOrEmpty(_connection.LastSyncError))
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true">@_connection.LastSyncError</MudAlert>
+                }
+                @foreach (var account in _connection.Accounts)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@(account.Name ?? "Konto") · @FormatIban(account.Iban)</MudText>
+                }
+            </MudStack>
+        }
+    </MudCardContent>
+    @if (Connections.IsConfigured && !_loading)
+    {
+        <MudCardActions Class="flex-wrap gap-2 px-4 pb-4">
+            @if (_connection?.Status == ConnectionStatus.Active)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Sync" OnClick="SyncNow">Jetzt abrufen</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="Connect">Verbindung erneuern</MudButton>
+                <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="Disconnect">Trennen</MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Link" Disabled="_busy" OnClick="Connect">Mit C24 verbinden</MudButton>
+            }
+        </MudCardActions>
+    }
+</MudCard>
+
+@code {
+    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
+    private BankConnection? _connection;
+    private bool _loading = true;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Connections.IsConfigured) _connection = await Connections.GetCurrentAsync();
+        _loading = false;
+    }
+
+    private async Task Connect()
+    {
+        _busy = true;
+        try
+        {
+            var url = await Connections.StartAsync(Navigation.BaseUri.TrimEnd('/') + BankEndpoints.CallbackPath);
+            Navigation.NavigateTo(url, forceLoad: true);
+        }
+        catch (Exception e) when (e is EnableBankingException or InvalidOperationException or HttpRequestException)
+        {
+            Snackbar.Add("Verbinden fehlgeschlagen: " + e.Message, Severity.Error);
+            _busy = false;
+        }
+    }
+
+    private void SyncNow()
+    {
+        Sync.Request();
+        Snackbar.Add("Abruf gestartet", Severity.Info);
+    }
+
+    private async Task Disconnect()
+    {
+        _busy = true;
+        await Connections.DisconnectAsync();
+        _connection = await Connections.GetCurrentAsync();
+        _busy = false;
+        Snackbar.Add("Verbindung getrennt", Severity.Success);
+    }
+
+    private DateTimeOffset Local(DateTimeOffset value) => TimeZoneInfo.ConvertTime(value, Time.LocalTimeZone);
+
+    private static string StatusText(ConnectionStatus status) => status switch
+    {
+        ConnectionStatus.Active => "Verbunden",
+        ConnectionStatus.Expired => "Abgelaufen",
+        ConnectionStatus.Revoked => "Getrennt",
+        ConnectionStatus.Failed => "Fehlgeschlagen",
+        _ => "Ausstehend",
+    };
+
+    private static string FormatIban(string? iban) =>
+        string.IsNullOrEmpty(iban) ? "" : string.Join(' ', iban.Chunk(4).Select(c => new string(c)));
+}

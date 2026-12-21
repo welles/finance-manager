@@ -18,6 +18,9 @@ builder.Services.AddDbContextFactory<AppDbContext>(o =>
     o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=/data/finance-manager.db"));
 builder.Services.Configure<EnableBankingOptions>(builder.Configuration.GetSection(EnableBankingOptions.Section));
 builder.Services.AddHttpClient<IEnableBankingApi, EnableBankingClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
+builder.Services.AddSingleton<BankConnectionService>();
+builder.Services.AddSingleton<SyncTrigger>();
+builder.Services.AddSingleton<ISyncTrigger>(sp => sp.GetRequiredService<SyncTrigger>());
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>
@@ -54,6 +57,7 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseRouting();
 app.UseAntiforgery();
 app.MapStaticAssets();
+app.MapBankEndpoints();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();
