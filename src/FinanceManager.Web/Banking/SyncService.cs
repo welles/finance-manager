@@ -18,6 +18,7 @@ public sealed class SyncService(
     IEnableBankingApi api,
     IOptions<SyncOptions> options,
     TimeProvider time,
+    FinanceManager.Web.Services.TransferDetector transfers,
     ILogger<SyncService> log)
 {
     /// <summary>Preferred balance types: available before booked, interim before closing.</summary>
@@ -78,6 +79,7 @@ public sealed class SyncService(
             connection.FailingSince = null;
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            await LinkTransfersAsync(ct);
             log.LogInformation("Sync done: {Added} new, {Updated} updated, {Pending} pending", added, updated, pending);
             return new SyncResult(true, added, updated, pending, null);
         }
@@ -97,6 +99,19 @@ public sealed class SyncService(
         finally
         {
             if (tx is not null) await tx.DisposeAsync();
+        }
+    }
+
+    /// <summary>New transactions may be transfers between own accounts; a failure here does not fail the sync.</summary>
+    private async Task LinkTransfersAsync(CancellationToken ct)
+    {
+        try
+        {
+            await transfers.DetectAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Linking the transfers failed");
         }
     }
 

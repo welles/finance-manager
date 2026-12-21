@@ -65,7 +65,7 @@
                 }
                 @foreach (var account in _connection.Accounts)
                 {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@(account.Name ?? "Konto") · @FormatIban(account.Iban)</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@account.Label@(account.Iban is null ? "" : " · " + FormatIban(account.Iban))</MudText>
                 }
             </MudStack>
         }

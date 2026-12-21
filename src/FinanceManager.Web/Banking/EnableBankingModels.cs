@@ -20,10 +20,15 @@ public sealed record StartAuthorizationResponse(string Url, string? Authorizatio
 
 internal sealed record CreateSessionRequest(string Code);
 
-public sealed record AccountIdentification(string? Iban);
+/// <summary>An account as Enable Banking names it: IBAN, or another identification (e.g. the account number of a
+/// savings account that has no IBAN of its own).</summary>
+public sealed record AccountIdentification(string? Iban, GenericIdentification? Other = null);
+
+public sealed record GenericIdentification(string? Identification, string? SchemeName);
 
 public sealed record SessionAccount(
-    string Uid, string? IdentificationHash, AccountIdentification? AccountId, string? Name, string? Product, string? Currency);
+    string Uid, string? IdentificationHash, AccountIdentification? AccountId, string? Name, string? Product, string? Currency,
+    string? CashAccountType = null, string? Details = null);
 
 public sealed record SessionResponse(string SessionId, IReadOnlyList<SessionAccount> Accounts, AspspRef Aspsp, AuthorizationAccess Access);
 

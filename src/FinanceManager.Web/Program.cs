@@ -22,6 +22,8 @@ builder.Services.Configure<EnableBankingOptions>(builder.Configuration.GetSectio
 builder.Services.AddHttpClient<IEnableBankingApi, EnableBankingClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton<BankConnectionService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.TransactionQueries>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.TransferDetector>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.AccountService>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();
@@ -58,6 +60,8 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Ap
 {
     await db.Database.MigrateAsync();
 }
+// Transfers of transactions stored before their detection existed (or before an account changed) are linked at once.
+await app.Services.GetRequiredService<FinanceManager.Web.Services.TransferDetector>().DetectAsync();
 
 app.UseForwardedHeaders();
 app.UseRequestLocalization("de-DE");

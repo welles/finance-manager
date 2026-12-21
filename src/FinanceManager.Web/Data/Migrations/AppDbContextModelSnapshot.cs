@@ -23,6 +23,9 @@ namespace FinanceManager.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AccountNumber")
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("BalanceAt")
                         .HasColumnType("INTEGER");
 
@@ -32,11 +35,18 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<string>("BalanceType")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CashAccountType")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("ConnectionId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Currency")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Iban")
@@ -46,7 +56,21 @@ namespace FinanceManager.Web.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("KindChosen")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ManualIban")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Product")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Uid")
@@ -259,6 +283,9 @@ namespace FinanceManager.Web.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("TransferAccountId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("UpdatedAt")
                         .HasColumnType("INTEGER");
 
@@ -268,6 +295,8 @@ namespace FinanceManager.Web.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BookingDate");
+
+                    b.HasIndex("TransferAccountId");
 
                     b.HasIndex("AccountId", "ExternalId")
                         .IsUnique();
@@ -293,7 +322,14 @@ namespace FinanceManager.Web.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("FinanceManager.Web.Data.Account", "TransferAccount")
+                        .WithMany()
+                        .HasForeignKey("TransferAccountId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Account");
+
+                    b.Navigation("TransferAccount");
                 });
 
             modelBuilder.Entity("FinanceManager.Web.Data.Account", b =>

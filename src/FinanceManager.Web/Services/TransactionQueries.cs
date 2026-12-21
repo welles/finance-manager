@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FinanceManager.Web.Services;
 
-public sealed record AccountSummary(string? Name, string? Iban, decimal? Balance, string Currency, DateTimeOffset? BalanceAt);
+public sealed record AccountSummary(int Id, string Label, AccountKind Kind, string? Iban, decimal? Balance, string Currency, DateTimeOffset? BalanceAt);
 
 public sealed record MonthSummary(decimal Income, decimal Expenses)
 {
@@ -11,7 +11,13 @@ public sealed record MonthSummary(decimal Income, decimal Expenses)
 }
 
 public sealed record Overview(
-    IReadOnlyList<AccountSummary> Accounts, MonthSummary Month, IReadOnlyList<Transaction> Latest, DateTimeOffset? LastSyncAt, bool Connected);
+    IReadOnlyList<AccountSummary> Accounts, MonthSummary Month, IReadOnlyList<Transaction> Latest, DateTimeOffset? LastSyncAt, bool Connected)
+{
+    /// <summary>Sum of the balances in euros; null while no account has one.</summary>
+    public decimal? Total => Accounts.Any(a => a.Balance is not null && a.Currency == "EUR")
+        ? Accounts.Where(a => a.Currency == "EUR").Sum(a => a.Balance ?? 0)
+        : null;
+}
 
 /// <summary>Read side of the transactions for the pages.</summary>
 public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time)
@@ -19,13 +25,14 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     public async Task<Overview> GetOverviewAsync(int latest = 8, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var accounts = await db.Accounts.AsNoTracking().OrderBy(a => a.Id)
-            .Select(a => new AccountSummary(a.Name, a.Iban, a.BalanceMinor / 100m, a.Currency, a.BalanceAt))
-            .ToListAsync(ct);
+        var accounts = (await db.Accounts.AsNoTracking().ToListAsync(ct)).OrderBy(a => a.Kind).ThenBy(a => a.Id)
+            .Select(a => new AccountSummary(a.Id, a.Label, a.Kind, a.OwnIban, a.Balance, a.Currency, a.BalanceAt))
+            .ToList();
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
-        var month = db.Transactions.Where(t => t.BookingDate >= monthStart);
+        // Transfers between own accounts are neither income nor expenses.
+        var month = db.Transactions.Where(t => t.BookingDate >= monthStart && t.TransferAccountId == null);
         var income = await month.Where(t => t.AmountMinor > 0).SumAsync(t => t.AmountMinor, ct);
         var expenses = await month.Where(t => t.AmountMinor < 0).SumAsync(t => t.AmountMinor, ct);
 
@@ -38,10 +45,11 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     }
 
     /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose.</summary>
-    public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, CancellationToken ct = default)
+    public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, int? accountId = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var query = Latest(db);
+        if (accountId is { } id) query = query.Where(t => t.AccountId == id);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
@@ -52,7 +60,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     }
 
     private static IQueryable<Transaction> Latest(AppDbContext db) =>
-        db.Transactions.AsNoTracking()
+        db.Transactions.AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount)
             .OrderByDescending(t => t.Status == TransactionStatus.Pending)
             .ThenByDescending(t => t.BookingDate)
             .ThenByDescending(t => t.Id);

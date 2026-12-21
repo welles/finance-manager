@@ -1,0 +1,113 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services
+@inject AccountService Accounts
+@inject ISnackbar Snackbar
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.Wallet" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Konten</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Namen, Kontoart und Umbuchungen</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        @if (_accounts.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Noch keine Konten. Sie erscheinen nach dem Verbinden mit C24.</MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">
+                Buchungen zwischen diesen Konten gelten als Umbuchungen und zählen weder als Einnahme noch als Ausgabe.
+            </MudText>
+            <MudList T="string" Dense="true" Padding="false">
+                @foreach (var account in _accounts)
+                {
+                    <MudListItem T="string">
+                        @if (_editing?.Id == account.Id)
+                        {
+                            <MudStack Spacing="2" Class="py-2">
+                                <MudTextField @bind-Value="_editing.Name" Label="Name" Placeholder="@(account.Name ?? account.Product ?? "Konto")"
+                                              Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="100" Immediate="true" />
+                                <MudSelect T="AccountKind" @bind-Value="_editing.Kind" Label="Kontoart" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    @foreach (var kind in Enum.GetValues<AccountKind>())
+                                    {
+                                        <MudSelectItem T="AccountKind" Value="kind">@Format.Kind(kind)</MudSelectItem>
+                                    }
+                                </MudSelect>
+                                @if (account.Iban is null)
+                                {
+                                    <MudTextField @bind-Value="_editing.Iban" Label="IBAN (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                  HelperText="Die Bank nennt für dieses Konto keine IBAN. Mit ihr werden Umbuchungen sicherer erkannt; ohne über das passende Gegenstück." />
+                                }
+                                <MudStack Row="true" Spacing="2">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="Save">Speichern</MudButton>
+                                    <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => _editing = null">Abbrechen</MudButton>
+                                </MudStack>
+                            </MudStack>
+                        }
+                        else
+                        {
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                    <MudIcon Icon="@Format.KindIcon(account.Kind)" Size="Size.Small" Class="mud-text-secondary" />
+                                    <MudStack Spacing="0">
+                                        <MudText Typo="Typo.body2">@account.Label</MudText>
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                                            @Format.Kind(account.Kind)@(account.OwnIban is { } iban ? " · " + Format.Iban(iban) : " · keine IBAN")
+                                        </MudText>
+                                    </MudStack>
+                                </MudStack>
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{account.Label} bearbeiten")"
+                                               OnClick="() => Edit(account)" />
+                            </MudStack>
+                        }
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private sealed class Draft
+    {
+        public int Id { get; init; }
+        public string? Name { get; set; }
+        public AccountKind Kind { get; set; }
+        public string? Iban { get; set; }
+    }
+
+    private List<Account> _accounts = [];
+    private Draft? _editing;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => _accounts = await Accounts.GetAccountsAsync();
+
+    private void Edit(Account account) =>
+        _editing = new Draft { Id = account.Id, Name = account.DisplayName, Kind = account.Kind, Iban = account.ManualIban };
+
+    private async Task Save()
+    {
+        if (_editing is null) return;
+        _busy = true;
+        try
+        {
+            await Accounts.UpdateAsync(_editing.Id, _editing.Name, _editing.Kind, _editing.Iban);
+            _editing = null;
+            _accounts = await Accounts.GetAccountsAsync();
+            Snackbar.Add("Konto gespeichert", Severity.Success);
+        }
+        catch (ArgumentException e)
+        {
+            Snackbar.Add(e.Message.Split(" (Parameter")[0], Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

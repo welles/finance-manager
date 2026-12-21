@@ -26,6 +26,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 - [x] **Phase 1 – Automatic sync**: accounts and transactions in SQLite, Enable Banking consent flow, sync every six
       hours with deduplication and pending transactions, balance, monthly totals and searchable transaction list
       (the CSV import was dropped)
+- [x] **Own accounts**: every C24 pocket as an account with its own name and kind (Girokonto, Pocket, Tagesgeld set
+      apart), total of all balances, filter by account; transfers between own accounts are recognised by IBAN (also
+      one the user enters, or the account number of an account without IBAN) or as matching debit and credit within
+      three days, and count neither as income nor as expenses
 - [x] **Phase 2 – Reminders**: Web Push 14, 7, 3 and 1 days before the consent ends, when it has ended, and when the
       sync has been failing for a day
 - [ ] **Phase 3 – AI categorisation**: Claude categorises new transactions, corrections become rules, recurring
