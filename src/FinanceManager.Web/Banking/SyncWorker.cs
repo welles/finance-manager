@@ -82,7 +82,8 @@ public sealed class SyncWorker(
         {
             // No request came.
         }
-        return syncRequested;
+        // Also a request that came just as the run ended (taken from the channel before the wait was cancelled).
+        return requested.IsCompletedSuccessfully;
     }
 
     private static readonly TimeSpan CategorizeTimeLimit = TimeSpan.FromMinutes(15);

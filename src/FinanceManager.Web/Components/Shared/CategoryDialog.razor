@@ -77,6 +77,12 @@
             Snackbar.Add(_remember && _categoryId is not null ? "Gespeichert und für künftige Buchungen gemerkt" : "Gespeichert", Severity.Success);
             Dialog.Close(DialogResult.Ok(_categoryId));
         }
+        // The database busy with a sync: try again.
+        catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 5 or 6 }
+            or Microsoft.EntityFrameworkCore.DbUpdateException { InnerException: Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 5 or 6 } })
+        {
+            Snackbar.Add("Gerade nicht möglich (die Datenbank ist mit einem Abruf beschäftigt). Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
         // The booking was replaced by a sync, or the category deleted in another tab meanwhile.
         catch (Exception e) when (e is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
