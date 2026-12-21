@@ -53,7 +53,7 @@ public sealed class DashboardTests : IAsyncDisposable
 
         var d = await Queries.GetAsync(new DateOnly(2026, 6, 1));
 
-        Assert.Equal(1000m + 200m, d.Total); // giro and savings
+        Assert.Equal((1000m + 200m, 2), (d.Total, d.AccountsInTotal)); // giro and savings
         var byDate = d.Balance.ToDictionary(p => p.Date, p => p.Balance);
         Assert.Equal(1200m, byDate[new DateOnly(2026, 6, 15)]);
         Assert.Equal(1200m, byDate[new DateOnly(2026, 6, 10)]);
@@ -74,6 +74,21 @@ public sealed class DashboardTests : IAsyncDisposable
 
         Assert.Equal(new DateOnly(2026, 4, 30), d.Balance[^1].Date);
         Assert.Equal(1300m, d.Balance[^1].Balance);
+    }
+
+    [Fact]
+    public async Task The_average_covers_only_months_with_history()
+    {
+        await Seed();
+        var food = await Category("Lebensmittel");
+        await Add(_giro, -90_00, "2026-05-10", food);
+        await Add(_giro, -40_00, "2026-06-10", food);
+
+        var june = await Queries.GetAsync(new DateOnly(2026, 6, 1));
+        var may = await Queries.GetAsync(new DateOnly(2026, 5, 1));
+
+        Assert.Equal(90m, june.Spending.Single().Average); // May alone, not divided by three
+        Assert.Null(may.Spending.Single().Average); // nothing before May
     }
 
     [Fact]

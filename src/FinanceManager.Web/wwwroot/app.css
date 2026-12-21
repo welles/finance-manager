@@ -129,13 +129,17 @@ html, body {
 .fm-tick { position: absolute; left: 0; width: calc(var(--gutter) - 8px); text-align: right; transform: translateY(-50%); font-size: 0.6875rem;
   color: var(--ink-muted); font-variant-numeric: tabular-nums; pointer-events: none; }
 .fm-xlabel { position: absolute; top: 100%; margin-top: 6px; transform: translateX(-50%); font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
-@media (max-width: 600px) { .fm-xlabel.fm-odd { display: none; } .fm-col { flex-basis: 7px; max-width: 7px; } }
+@media (max-width: 600px) { .fm-xlabel.fm-odd { display: none; } }
 .fm-endlabel { position: absolute; right: 0; transform: translate(0, -130%); font-size: 0.8125rem; font-weight: 600;
   color: var(--ink-primary); background: var(--mud-palette-surface); padding: 0 2px; pointer-events: none; }
 
 /* Crosshair: one hit column per day; the hovered one shows the hairline and the dot (ring in the surface color). */
 .fm-hits { position: absolute; top: 0; bottom: 0; right: 0; left: var(--gutter); display: flex; }
 .fm-hit { flex: 1 1 0; position: relative; outline: none; }
+/* Point i sits at i/(n-1): the first and last cell are half as wide, their marks at their outer edge. */
+.fm-hit:first-child, .fm-hit:last-child { flex-grow: 0.5; }
+.fm-hit:first-child::after, .fm-hit:first-child::before { left: 0 !important; }
+.fm-hit:last-child::after, .fm-hit:last-child::before { left: 100% !important; }
 .fm-hit:hover::after, .fm-hit:focus-visible::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--ink-muted); }
 .fm-hit:hover::before, .fm-hit:focus-visible::before { content: ""; position: absolute; left: 50%; top: var(--y); width: 8px; height: 8px;
   transform: translate(-50%, -50%); border-radius: 50%; background: var(--series-1); box-shadow: 0 0 0 2px var(--mud-palette-surface); z-index: 1; }
@@ -148,6 +152,8 @@ html, body {
 .fm-col.fm-in { background: var(--series-1); }
 .fm-col.fm-out { background: var(--series-2); }
 .fm-col-group.fm-selected { background: color-mix(in srgb, var(--ink-muted) 12%, transparent); }
+/* After the base .fm-col rule, so it wins on phones. */
+@media (max-width: 600px) { .fm-col { flex-basis: 7px; max-width: 7px; } }
 
 /* Ranked bars and meters: name, bar, figure per row. */
 .fm-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
