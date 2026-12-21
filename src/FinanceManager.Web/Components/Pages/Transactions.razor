@@ -110,6 +110,10 @@
     {
         _accounts = await Accounts.GetAccountsAsync();
         _categories = await Categories.GetCategoriesAsync();
+        // The filtered category was deleted: show all again.
+        if (_categoryId is { } filtered && filtered != TransactionQueries.WithoutCategory && _categories.All(c => c.Id != filtered))
+            _categoryId = null;
+        if (_accountId is { } account && _accounts.All(a => a.Id != account)) _accountId = null;
         await Reload(keepLoaded: true);
         StateHasChanged();
     });

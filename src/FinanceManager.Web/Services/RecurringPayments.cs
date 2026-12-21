@@ -30,7 +30,7 @@ public sealed record RecurringPayment(
 
     public decimal MonthlyCost => YearlyCost / 12;
 
-    /// <summary>The last amount is higher than the one before it changed (a price increase).</summary>
+    /// <summary>A recent change from a stable price to a higher one (see <see cref="RecurringPayments"/>).</summary>
     public bool Increased => PreviousAmount is { } previous && LastAmount > previous;
 }
 
@@ -65,6 +65,9 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
             foreach (var stream in SplitByAmount(group.OrderBy(t => t.BookingDate).ToList()))
             {
                 if (Recurring(stream, today) is { } payment) found.Add(payment);
+                // Two contracts of similar amounts merge into a stream of no interval: apart by exact amount they may.
+                else found.AddRange(stream.GroupBy(t => t.AmountMinor).Where(g => g.Count() < stream.Count)
+                    .Select(g => Recurring(g.ToList(), today)).OfType<RecurringPayment>());
             }
         }
         return found.OrderByDescending(p => p.MonthlyCost).ToList();
@@ -99,10 +102,21 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         // Ended: the next payment is overdue by more than half an interval.
         if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
         var label = stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
-        // The amount before the last change, to show a price increase.
-        var previous = stream.LastOrDefault(t => t.AmountMinor != last.AmountMinor);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
-            previous is null ? null : -previous.Amount);
+            PriceBefore(stream, match.Days) is { } before ? -before / 100m : null);
+    }
+
+    /// <summary>The amount before a recent price change: the new amount started within the last two intervals, and
+    /// the two payments before it were equal (a stable price, not a bill that varies every time).</summary>
+    private static long? PriceBefore(List<Transaction> stream, int intervalDays)
+    {
+        var last = stream[^1];
+        var start = stream.Count - 1;
+        while (start > 0 && stream[start - 1].AmountMinor == last.AmountMinor) start--;
+        if (start < 2) return null;
+        if (last.BookingDate.DayNumber - stream[start].BookingDate.DayNumber > 2 * intervalDays) return null;
+        var (before, earlier) = (stream[start - 1].AmountMinor, stream[start - 2].AmountMinor);
+        return before == earlier ? before : null;
     }
 
     private static bool Similar(long a, long b)

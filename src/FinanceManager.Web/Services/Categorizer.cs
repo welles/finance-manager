@@ -42,17 +42,30 @@ public sealed class Categorizer(
                 var open = await Open(db).AsNoTracking().OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
                     .Select(t => new ClassificationItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName, t.RemittanceInformation, t.BankTransactionCode))
                     .ToListAsync(ct);
-                foreach (var batch in open.Chunk(Math.Max(1, options.Value.BatchSize)))
+                var batches = new Stack<ClassificationItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
+                while (infos.Count > 0 && batches.TryPop(out var batch))
                 {
-                    if (infos.Count == 0) break;
                     IReadOnlyDictionary<int, string> answers;
                     try
                     {
                         answers = await classifier.ClassifyAsync(infos, batch, ct);
                     }
+                    catch (Exception e) when (IsAboutTheContent(e))
+                    {
+                        // A refusal, a cut-off or unreadable answer: the same batch would fail every run and hold up
+                        // everything behind it. Halves are tried again; a single booking that still fails is unclear.
+                        log.LogWarning(e, "Claude could not sort a batch of {Count} bookings", batch.Length);
+                        if (batch.Length > 1)
+                        {
+                            batches.Push(batch[(batch.Length / 2)..]);
+                            batches.Push(batch[..(batch.Length / 2)]);
+                            continue;
+                        }
+                        answers = new Dictionary<int, string> { [batch[0].Id] = ICategoryClassifier.Unclear };
+                    }
                     catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
                     {
-                        // The rest stays open for the next run.
+                        // Network, API key, overload: the rest stays open for the next run.
                         log.LogWarning(e, "Categorising with Claude failed");
                         error = e.Message;
                         break;
@@ -94,6 +107,11 @@ public sealed class Categorizer(
             _lock.Release();
         }
     }
+
+    /// <summary>The request went through, but Claude's answer for this batch is no use (see
+    /// <see cref="ClaudeCategoryClassifier"/>); anything else is a problem of the connection or the account.</summary>
+    private static bool IsAboutTheContent(Exception e) =>
+        e is InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException;
 
     private static IQueryable<Transaction> Open(AppDbContext db) =>
         db.Transactions.Where(t => t.CategorySource == CategorySource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked);

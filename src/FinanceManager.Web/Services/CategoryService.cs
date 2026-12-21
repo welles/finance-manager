@@ -32,15 +32,21 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
 
     internal void NotifyChanged() => Changed?.Invoke();
 
+    /// <summary>Once: a user who deleted every category does not get them back with the next start.</summary>
     public async Task SeedAsync(CancellationToken ct = default)
     {
+        const string seeded = "categories-seeded";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (await db.Categories.AnyAsync(ct)) return;
-        var order = 0;
-        db.Categories.AddRange(Defaults.Select(d => new Category
+        if (await db.Settings.AnyAsync(s => s.Key == seeded, ct)) return;
+        if (!await db.Categories.AnyAsync(ct))
         {
-            Name = d.Name, Description = d.Description.Length == 0 ? null : d.Description, SortOrder = order++,
-        }));
+            var order = 0;
+            db.Categories.AddRange(Defaults.Select(d => new Category
+            {
+                Name = d.Name, Description = d.Description.Length == 0 ? null : d.Description, SortOrder = order++,
+            }));
+        }
+        db.Settings.Add(new AppSetting { Key = seeded, Value = "1" });
         await db.SaveChangesAsync(ct);
     }
 

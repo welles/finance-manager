@@ -16,6 +16,9 @@ public sealed class FakeClassifier : ICategoryClassifier
     public List<IReadOnlyList<ClassificationItem>> Requests { get; } = [];
     public Exception? FailWith { get; set; }
 
+    /// <summary>A batch with one of these counterparties gets an unusable answer (as a refusal would).</summary>
+    public HashSet<string> Unanswerable { get; } = [];
+
     /// <summary>Runs while the request is "in flight", before Claude answers.</summary>
     public Func<Task>? WhileAsking { get; set; }
 
@@ -24,6 +27,8 @@ public sealed class FakeClassifier : ICategoryClassifier
     {
         Requests.Add(items);
         if (FailWith is not null) throw FailWith;
+        if (items.Any(i => i.Counterparty is not null && Unanswerable.Contains(i.Counterparty)))
+            throw new InvalidOperationException("Claude declined the request.");
         if (WhileAsking is { } whileAsking) { WhileAsking = null; whileAsking().GetAwaiter().GetResult(); }
         IReadOnlyDictionary<int, string> result = items
             .Where(i => i.Counterparty is not null && ByCounterparty.ContainsKey(i.Counterparty))
@@ -56,6 +61,38 @@ public sealed class CategoryTests : IAsyncDisposable
         Assert.Equal("Wohnen", categories[0].Name);
         await Categories.SeedAsync();
         Assert.Equal(CategoryService.Defaults.Length, (await Categories.GetCategoriesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task A_batch_claude_cannot_answer_is_split_and_does_not_hold_up_the_rest()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["REWE"] = "Lebensmittel";
+        _claude.ByCounterparty["Kino"] = "Freizeit & Reisen";
+        _claude.ByCounterparty["Bäcker"] = "Lebensmittel";
+        _claude.Unanswerable.Add("Seltsam");
+        var rewe = await Add(_giro, -1_00, "2026-06-14", "REWE");
+        var odd = await Add(_giro, -2_00, "2026-06-13", "Seltsam");
+        var cinema = await Add(_giro, -3_00, "2026-06-12", "Kino");
+        var bakery = await Add(_giro, -4_00, "2026-06-11", "Bäcker");
+
+        var result = await Categorizer.RunAsync();
+
+        Assert.Equal((2 + 1, 1, 0, (string?)null), (result.ByClaude, result.Unclear, result.Left, result.Error));
+        Assert.Equal(((string?)null, CategorySource.Unclear), await CategoryOf(odd));
+        Assert.Equal(("Lebensmittel", CategorySource.Ai), await CategoryOf(rewe));
+        Assert.Equal(("Freizeit & Reisen", CategorySource.Ai), await CategoryOf(cinema));
+        Assert.Equal(("Lebensmittel", CategorySource.Ai), await CategoryOf(bakery));
+    }
+
+    [Fact]
+    public async Task Default_categories_do_not_come_back_once_deleted()
+    {
+        foreach (var category in await Categories.GetCategoriesAsync()) await Categories.DeleteCategoryAsync(category.Id);
+
+        await Categories.SeedAsync();
+
+        Assert.Empty(await Categories.GetCategoriesAsync());
     }
 
     [Fact]

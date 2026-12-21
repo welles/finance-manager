@@ -62,8 +62,9 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
             Messages = [new BetaUserMessageParam { Content = Prompt(categories, items) }],
         }, ct);
 
-        if (response.StopReason == "refusal")
-            throw new InvalidOperationException("Claude declined the request.");
+        // Problems with this batch's content: the categorizer splits the batch and tries again.
+        if (response.StopReason == "refusal") throw new InvalidOperationException("Claude declined the request.");
+        if (response.StopReason == "max_tokens") throw new InvalidOperationException("Claude's answer was cut off.");
         var text = string.Concat(response.Content.Select(b => b.TryPickText(out var t) ? t.Text : ""));
         var result = Parse(text, items, names);
         log.LogInformation("Claude sorted {Count} bookings ({Input} input, {Output} output tokens)",

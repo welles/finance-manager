@@ -195,6 +195,12 @@
                 result.Error is null ? Severity.Success : Severity.Error);
             await LoadAsync();
         }
+        // E.g. the database busy with a sync: try again later.
+        catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException
+            or InvalidOperationException)
+        {
+            Snackbar.Add("Zuordnen fehlgeschlagen: " + e.Message, Severity.Error);
+        }
         finally
         {
             _busy = false;
