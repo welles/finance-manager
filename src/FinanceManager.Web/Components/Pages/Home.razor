@@ -130,13 +130,20 @@ else
     private async Task LoadAsync()
     {
         _overview = await Queries.GetOverviewAsync();
-        _dashboard = await Dashboards.GetAsync(_month);
+        await LoadDashboardAsync();
+    }
+
+    /// <summary>Keeps only the answer for the month selected now: quick clicks may finish out of order.</summary>
+    private async Task LoadDashboardAsync()
+    {
+        var loaded = await Dashboards.GetAsync(_month);
+        if (loaded.Month == _month) _dashboard = loaded;
     }
 
     private async Task Select(DateOnly month)
     {
         _month = month > ThisMonth ? ThisMonth : month;
-        _dashboard = await Dashboards.GetAsync(_month);
+        await LoadDashboardAsync();
     }
 
     /// <summary>Change against the month before, in text: up or down and by how much.</summary>

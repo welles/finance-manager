@@ -95,6 +95,9 @@ public sealed class DashboardTests : IAsyncDisposable
     {
         var categories = _server.Get<CategoryService>();
         await Assert.ThrowsAsync<ArgumentException>(() => categories.SaveCategoryAsync(null, "X", null, -5m));
+        // Would be stored as 0 cents.
+        await Assert.ThrowsAsync<ArgumentException>(() => categories.SaveCategoryAsync(null, "X", null, 0.004m));
+        await Assert.ThrowsAsync<ArgumentException>(() => categories.SaveCategoryAsync(null, "X", null, 10_000_000m));
         var saved = await categories.SaveCategoryAsync(null, "Hobby", null, 49.99m);
         Assert.Equal((4999L, 49.99m), (saved.BudgetMinor!.Value, saved.Budget!.Value));
         var cleared = await categories.SaveCategoryAsync(saved.Id, "Hobby", null, null);
@@ -129,6 +132,7 @@ public sealed class DashboardTests : IAsyncDisposable
     [InlineData(0, 2380, "0,1000,2000,3000")]
     [InlineData(812, 1307, "800,1000,1200,1400")]
     [InlineData(-50, 50, "-50,-25,0,25,50")]
+    [InlineData(1200, 1200, "1200,1201")] // flat: whole euros, no repeated labels
     public void Axis_ticks_are_round_and_cover_the_range(int min, int max, string expected) =>
         Assert.Equal(expected, string.Join(",", ChartMath.Ticks(min, max).Select(t => t.ToString("0"))));
 

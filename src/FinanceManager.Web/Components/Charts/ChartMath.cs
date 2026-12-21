@@ -11,7 +11,8 @@ internal static class ChartMath
         if (max <= min) max = min + 1;
         var raw = (double)(max - min) / count;
         var magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
-        var step = (decimal)(new[] { 1, 2, 2.5, 5, 10 }.Select(f => f * magnitude).First(s => s >= raw));
+        // Whole euros at least: the labels show no cents (a flat balance would read 1.200, 1.200, 1.201, ...).
+        var step = Math.Max(1m, (decimal)new[] { 1, 2, 2.5, 5, 10 }.Select(f => f * magnitude).First(s => s >= raw));
         var first = Math.Floor(min / step) * step;
         var ticks = new List<decimal>();
         for (var t = first; t < max + step; t += step)

@@ -31,7 +31,7 @@ public sealed class TransactionPagesTests : IAsyncDisposable
         Assert.Contains("DE89 3704 0044 0532 0130 00", html);
         Assert.Contains("Juni", html);
         Assert.Contains("+2.454,33 €", html); // June only: 2500.00 - 45.67
-        Assert.Contains("45,67 €", html); // the expenses tile
+        Assert.Matches("fm-tile-label\">Ausgaben</div>\\s*<div class=\"fm-tile-value\">45,67 €</div>", html);
         Assert.Contains("REWE", html);
         Assert.Contains("-45,67 €", html);
         Assert.Contains("Gestern", html);

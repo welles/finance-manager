@@ -59,7 +59,9 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
     /// <param name="budget">Monthly budget in euros; null for none.</param>
     public async Task<Category> SaveCategoryAsync(int? id, string name, string? description, decimal? budget = null, CancellationToken ct = default)
     {
-        if (budget is <= 0 or >= 10_000_000) throw new ArgumentException("Das Budget muss größer als 0 sein.", nameof(budget));
+        // At least a cent: a smaller amount would be stored as 0 and divide by zero on the dashboard.
+        if (budget is < 0.01m) throw new ArgumentException("Das Budget muss mindestens 0,01 € betragen.", nameof(budget));
+        if (budget is >= 10_000_000m) throw new ArgumentException("Das Budget ist zu groß.", nameof(budget));
         name = name.Trim();
         if (name.Length is 0 or > 50) throw new ArgumentException("Der Name muss 1 bis 50 Zeichen lang sein.", nameof(name));
         if (name == ICategoryClassifier.Unclear) throw new ArgumentException("Dieser Name ist reserviert.", nameof(name));
