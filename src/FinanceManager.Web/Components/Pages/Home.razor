@@ -4,6 +4,7 @@
 @using FinanceManager.Web.Services
 @inject TransactionQueries Queries
 @inject SyncService SyncService
+@inject AccountService Accounts
 @inject TimeProvider Time
 @implements IDisposable
 
@@ -88,6 +89,7 @@ else
     {
         _overview = await Queries.GetOverviewAsync();
         SyncService.Completed += OnSyncCompleted;
+        Accounts.Changed += OnSyncCompleted;
     }
 
     private void OnSyncCompleted() => _ = InvokeAsync(async () =>
@@ -96,5 +98,9 @@ else
         StateHasChanged();
     });
 
-    public void Dispose() => SyncService.Completed -= OnSyncCompleted;
+    public void Dispose()
+    {
+        SyncService.Completed -= OnSyncCompleted;
+        Accounts.Changed -= OnSyncCompleted;
+    }
 }

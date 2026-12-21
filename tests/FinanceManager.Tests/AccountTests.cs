@@ -88,10 +88,47 @@ public sealed class AccountTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Card_payments_and_money_from_others_on_accounts_with_iban_are_no_transfers()
+    {
+        await SeedAccounts();
+        // Girokonto and pocket both have an IBAN: their transfers are found by it, chance pairs must not be.
+        var card = await Add(_giro, -50_00, "2026-06-10", null, "Kartenzahlung");
+        var fromFriend = await Add(_pocket, 50_00, "2026-06-11", Friend);
+        var cash = await Add(_pocket, -25_00, "2026-06-10", null, "Bargeld");
+        var refund = await Add(_giro, 25_00, "2026-06-10", null, "Erstattung");
+        // The Tagesgeld side naming a foreign IBAN does not fit the Girokonto, whose IBAN is known. (The Girokonto
+        // side may name any IBAN: it could be the Tagesgeld's, which the bank does not tell.)
+        var toSavings = await Add(_savings, -60_00, "2026-06-10", Shop);
+        var fromOther = await Add(_giro, 60_00, "2026-06-10", Friend);
+
+        await Detector.DetectAsync();
+
+        Assert.All([card, fromFriend, cash, refund, toSavings, fromOther], id => Assert.Null(Link(id).Result));
+    }
+
+    [Fact]
+    public async Task Account_number_counts_only_at_the_bank_of_the_own_accounts_and_with_enough_digits()
+    {
+        await SeedAccounts(savingsNumber: "1234567890");
+        var otherBank = await Add(_giro, -75_00, "2026-06-01", "DE00 1111 2222 1234 5678 90");
+        await using (var db = _server.Db())
+        {
+            var shortNumber = new Account { IdentificationHash = "x", Currency = "EUR", Name = "Kurz", AccountNumber = "1" };
+            db.Accounts.Add(shortNumber);
+            await db.SaveChangesAsync();
+        }
+        var toOne = await Add(_giro, -9_00, "2026-06-01", "DE00 3704 0044 0000 0000 01");
+
+        await Detector.DetectAsync();
+
+        Assert.Equal((null, null), (await Link(otherBank), await Link(toOne)));
+    }
+
+    [Fact]
     public async Task Account_number_of_an_account_without_iban_matches_a_german_iban()
     {
         await SeedAccounts(savingsNumber: "1234567890");
-        var debit = await Add(_giro, -75_00, "2026-06-10", "DE00 1234 5678 1234 5678 90");
+        var debit = await Add(_giro, -75_00, "2026-06-10", "DE00 3704 0044 1234 5678 90");
 
         await Detector.DetectAsync();
 
@@ -269,4 +306,16 @@ public sealed class AccountTests : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}
+
+public sealed class AccountKindTests
+{
+    [Theory]
+    [InlineData("SVGS", null, "Konto", AccountKind.Savings)]
+    [InlineData("CACC", null, "C24 Tagesgeld", AccountKind.Savings)]
+    [InlineData("CACC", null, "Pocket Sparen", AccountKind.Pocket)]
+    [InlineData("CACC", null, "Sparen", AccountKind.Checking)]
+    [InlineData(null, "C24 Smartkonto", "Girokonto", AccountKind.Checking)]
+    public void Kind_is_guessed_from_type_and_names(string? type, string? product, string? name, AccountKind expected) =>
+        Assert.Equal(expected, Account.GuessKind(type, product, name));
 }
