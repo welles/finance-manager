@@ -45,7 +45,10 @@ public sealed class Categorizer(
                 var batches = new Stack<ClassificationItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
                 var retried = new HashSet<int>();
                 var failed = new List<int>();
-                var answered = false;
+                // Answers from this model came before (in this run or an earlier one): then a booking that fails alone is
+                // the booking's problem, not the setup's.
+                var answered = await db.Settings.AnyAsync(s => s.Key == AnsweredKey && s.Value == options.Value.Model, ct);
+                var answeredBefore = answered;
                 while (infos.Count > 0 && batches.TryPop(out var batch))
                 {
                     Dictionary<int, string> answers;
@@ -112,6 +115,12 @@ public sealed class Categorizer(
                 if (answered)
                 {
                     foreach (var id in failed) unclear += await MarkUnclearAsync(db, id, ct);
+                    if (!answeredBefore)
+                    {
+                        await db.Settings.Where(s => s.Key == AnsweredKey).ExecuteDeleteAsync(ct);
+                        db.Settings.Add(new AppSetting { Key = AnsweredKey, Value = options.Value.Model });
+                        await db.SaveChangesAsync(ct);
+                    }
                 }
                 else if (failed.Count > 0)
                 {
@@ -134,6 +143,9 @@ public sealed class Categorizer(
 
     /// <summary>Single bookings Claude could not answer before the run counts as failing for its setup.</summary>
     private const int MaxFailuresWithoutAnswer = 3;
+
+    /// <summary>Setting: the model that gave usable answers before.</summary>
+    private const string AnsweredKey = "claude-answered-model";
 
     /// <summary>Written only where the booking is still open: not chosen by the user, no transfer meanwhile.</summary>
     private static IQueryable<Transaction> Still(AppDbContext db, int id) =>

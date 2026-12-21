@@ -27,6 +27,11 @@
             {
                 <MudCheckBox T="bool" @bind-Value="_remember" Dense="true" Color="Color.Primary"
                              Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    @(CounterpartyKey.SuggestRule(_key)
+                        ? "Ordnet auch die bisherigen und künftigen Buchungen dieser Gegenpartei so zu (außer deinen eigenen Zuordnungen)."
+                        : "Ein Zahlungsdienst für viele Händler: hier besser nicht für alle merken.")
+                </MudText>
             }
             @if (Transaction.CategorySource == CategorySource.Ai)
             {
@@ -59,7 +64,8 @@
         _categories = await Categories.GetCategoriesAsync();
         _categoryId = Transaction.CategoryId;
         _key = CounterpartyKey.For(Transaction);
-        _remember = _key is not null && CounterpartyKey.SuggestRule(_key);
+        // Off by default: a rule re-sorts every booking of this counterparty, which the user should choose knowingly.
+        _remember = false;
     }
 
     private async Task Save()

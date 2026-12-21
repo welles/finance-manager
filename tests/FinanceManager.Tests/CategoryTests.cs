@@ -77,6 +77,22 @@ public sealed class CategoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_lone_unanswerable_booking_is_unclear_once_claude_answered_before()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["REWE"] = "Lebensmittel";
+        await Add(_giro, -1_00, "2026-06-10", "REWE");
+        await Categorizer.RunAsync();
+
+        _claude.Unanswerable.Add("Seltsam");
+        var odd = await Add(_giro, -2_00, "2026-06-11", "Seltsam");
+        var result = await Categorizer.RunAsync();
+
+        Assert.Equal((1, 0, (string?)null), (result.Unclear, result.Left, result.Error));
+        Assert.Equal(((string?)null, CategorySource.Unclear), await CategoryOf(odd));
+    }
+
+    [Fact]
     public async Task No_usable_answer_at_all_is_a_setup_error_and_keeps_the_bookings_open()
     {
         await SeedAccounts();
