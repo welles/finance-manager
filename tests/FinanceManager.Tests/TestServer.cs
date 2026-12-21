@@ -38,6 +38,7 @@ public sealed class TestServer(
         builder.UseSetting("CloudflareAccess:TeamDomain", TeamDomain);
         builder.UseSetting("CloudflareAccess:Audience", Audience);
         builder.UseSetting("FinanceManager:DataProtectionKeysPath", Path.Combine(_dir, "keys"));
+        builder.UseSetting("FinanceManager:Sync:Enabled", "false");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
         builder.ConfigureServices(s =>
         {

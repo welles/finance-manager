@@ -2,6 +2,8 @@
 @using FinanceManager.Web.Data
 @inject BankConnectionService Connections
 @inject ISyncTrigger Sync
+@inject SyncService SyncService
+@implements IDisposable
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @inject ISnackbar Snackbar
@@ -95,7 +97,16 @@
     {
         if (Connections.IsConfigured) _connection = await Connections.GetCurrentAsync();
         _loading = false;
+        SyncService.Completed += OnSyncCompleted;
     }
+
+    private void OnSyncCompleted() => _ = InvokeAsync(async () =>
+    {
+        _connection = await Connections.GetCurrentAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => SyncService.Completed -= OnSyncCompleted;
 
     private async Task Connect()
     {
