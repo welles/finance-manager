@@ -7,13 +7,15 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 
 - **Blazor Web App**, interactive server rendering: secrets (bank and Claude API keys) never leave the server.
 - **MudBlazor** UI, German, responsive (drawer on desktop, overlay menu on phones), light/dark following the system.
-- **PWA**: manifest, icons and a minimal service worker (offline page; data needs the server).
+- **PWA**: manifest, icons and a service worker (offline page, Web Push; data needs the server).
 - **SQLite** (EF Core) in the volume `/data`, Data Protection keys in `/data/keys`.
 - **Background jobs** (`BackgroundService`): bank sync, categorisation, reports, alerts.
 - **Bank access** through [Enable Banking](https://enablebanking.com/) (PSD2 account information; C24 has no FinTS):
   consent at C24 for up to 180 days, sync every six hours (banks allow about four background fetches a day).
 - **Claude API** (official `Anthropic` .NET SDK) for categorisation, analyses and a chat about the finances.
-- **Notifications** via ntfy.
+- **Notifications** via Web Push (RFC 8030/8291/8292, implemented with .NET's own crypto): every browser that
+  enables them in the settings gets a push; the VAPID key is generated on first use and kept in the database. All
+  messages also stay in the app (*Mitteilungen*).
 - **Auth**: Cloudflare Access in front (cloudflared), the app checks the `Cf-Access-Jwt-Assertion` JWT itself.
 - **Deployment**: CI publishes `ghcr.io/welles/finance-manager:sha-<short commit>`, run as the stack `finance_manager` of
   [welles/nixos-config](https://github.com/welles/nixos-config).
@@ -24,15 +26,17 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 - [x] **Phase 1 – Automatic sync**: accounts and transactions in SQLite, Enable Banking consent flow, sync every six
       hours with deduplication and pending transactions, balance, monthly totals and searchable transaction list
       (the CSV import was dropped)
-- [ ] **Phase 2 – Reminders**: ntfy before the consent expires and when a sync keeps failing
+- [x] **Phase 2 – Reminders**: Web Push 14, 7, 3 and 1 days before the consent ends, when it has ended, and when the
+      sync has been failing for a day
 - [ ] **Phase 3 – AI categorisation**: Claude categorises new transactions, corrections become rules, recurring
       payments and subscriptions are detected
 - [ ] **Phase 4 – Dashboard**: balance history, spending by category, month comparison, budgets
-- [ ] **Phase 5 – Monitoring and assistant**: ntfy alerts (unusual transactions, budgets, price increases, duplicate
+- [ ] **Phase 5 – Monitoring and assistant**: push alerts (unusual transactions, budgets, price increases, duplicate
       debits), monthly report, chat with tool use over the data
 
 Privacy: transaction data stays on the server; Claude only gets what a task needs (purpose, amount, counterparty), with
-IBANs shortened.
+IBANs shortened. Push messages pass the browser vendor's push service (FCM for Chrome on Android) end-to-end
+encrypted.
 
 ## Development
 
