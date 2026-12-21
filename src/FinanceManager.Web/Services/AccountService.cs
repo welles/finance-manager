@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FinanceManager.Web.Services;
 
 /// <summary>The user's settings of the accounts: name, kind and an IBAN the bank does not give.</summary>
-public sealed class AccountService(IDbContextFactory<AppDbContext> dbFactory, TransferDetector transfers)
+public sealed class AccountService(IDbContextFactory<AppDbContext> dbFactory, TransferDetector transfers, ILogger<AccountService> log)
 {
     /// <summary>Raised after a change, so open pages can reload.</summary>
     public event Action? Changed;
@@ -33,7 +33,15 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> dbFactory, Tr
             account.ManualIban = account.Iban is null ? iban : null;
             await db.SaveChangesAsync(ct);
         }
-        await transfers.DetectAsync(ct);
+        try
+        {
+            await transfers.DetectAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The account is saved; the next sync links the transfers again.
+            log.LogError(e, "Linking the transfers after an account change failed");
+        }
         Changed?.Invoke();
     }
 

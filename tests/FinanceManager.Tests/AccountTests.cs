@@ -88,6 +88,32 @@ public sealed class AccountTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Pairs_without_iban_stay_linked_after_entering_the_tagesgeld_iban()
+    {
+        await SeedAccounts();
+        var back = await Add(_savings, -30_00, "2026-06-14", null);
+        var received = await Add(_giro, 30_00, "2026-06-14", null);
+        await Detector.DetectAsync();
+
+        await Accounts.UpdateAsync(_savings.Id, "Rücklagen", AccountKind.Savings, "DE83 1111 1111 0000 0000 01");
+
+        Assert.Equal((_giro.Id, _savings.Id), (await Link(back), await Link(received)));
+    }
+
+    [Fact]
+    public async Task Complete_transfer_by_iban_does_not_take_a_third_booking()
+    {
+        await SeedAccounts();
+        var debit = await Add(_giro, -50_00, "2026-06-10", PocketIban);
+        var credit = await Add(_pocket, 50_00, "2026-06-11", GiroIban);
+        var deposit = await Add(_pocket, 50_00, "2026-06-10", null, "Bareinzahlung");
+
+        await Detector.DetectAsync();
+
+        Assert.Equal((_pocket.Id, _giro.Id, (int?)null), (await Link(debit), await Link(credit), await Link(deposit)));
+    }
+
+    [Fact]
     public async Task Card_payments_and_money_from_others_on_accounts_with_iban_are_no_transfers()
     {
         await SeedAccounts();
