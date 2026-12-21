@@ -116,7 +116,8 @@
             var url = await Connections.StartAsync(Navigation.BaseUri.TrimEnd('/') + BankEndpoints.CallbackPath);
             Navigation.NavigateTo(url, forceLoad: true);
         }
-        catch (Exception e) when (e is EnableBankingException or InvalidOperationException or HttpRequestException)
+        catch (Exception e) when (e is EnableBankingException or InvalidOperationException or HttpRequestException
+            or TaskCanceledException or System.Text.Json.JsonException)
         {
             Snackbar.Add("Verbinden fehlgeschlagen: " + e.Message, Severity.Error);
             _busy = false;

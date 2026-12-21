@@ -95,6 +95,8 @@ public sealed class BankConnectionTests : IAsyncDisposable
     [Theory]
     [InlineData("error=access_denied&error_description=Cancelled%20by%20user", "Cancelled by user")]
     [InlineData("code=bad", "bad code")]
+    [InlineData("code=timeout", "nicht erreichbar")]
+    [InlineData("code=unreachable", "nicht erreichbar")]
     public async Task Failed_authorization_is_reported(string query, string message)
     {
         await Service.StartAsync("https://x/bank/callback");

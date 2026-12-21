@@ -37,6 +37,8 @@ public sealed class FakeBank : IEnableBankingApi
     public Task<SessionResponse> CreateSessionAsync(string code, CancellationToken ct)
     {
         if (code == "bad") throw new EnableBankingException(HttpStatusCode.BadRequest, "WRONG_CODE", "bad code");
+        if (code == "timeout") throw new TaskCanceledException("timeout");
+        if (code == "unreachable") throw new HttpRequestException("unreachable");
         _sessions++;
         return Task.FromResult(new SessionResponse($"session-{_sessions}", SessionAccounts, new AspspRef("C24 Bank", "DE"),
             new AuthorizationAccess(SessionValidUntil)));

@@ -87,13 +87,16 @@ public sealed class BankConnectionService(
         {
             session = await api.CreateSessionAsync(code, ct);
         }
-        catch (EnableBankingException e)
+        catch (Exception e) when (e is EnableBankingException or HttpRequestException or System.Text.Json.JsonException
+            || (e is TaskCanceledException && !ct.IsCancellationRequested))
         {
             connection.Status = ConnectionStatus.Failed;
             connection.LastSyncError = e.Message;
             await db.SaveChangesAsync(ct);
             log.LogWarning(e, "Creating the session failed");
-            return ConnectResult.Fail("Die Sitzung konnte nicht angelegt werden: " + e.Message);
+            return ConnectResult.Fail(e is EnableBankingException
+                ? "Die Sitzung konnte nicht angelegt werden: " + e.Message
+                : "Enable Banking ist nicht erreichbar. Bitte später erneut verbinden.");
         }
 
         var now = time.GetUtcNow();
@@ -165,7 +168,7 @@ public sealed class BankConnectionService(
         {
             await api.DeleteSessionAsync(sessionId, ct);
         }
-        catch (Exception e) when (e is EnableBankingException or HttpRequestException)
+        catch (Exception e) when (e is EnableBankingException or HttpRequestException or TaskCanceledException)
         {
             log.LogWarning(e, "Closing session {SessionId} failed", sessionId);
         }
