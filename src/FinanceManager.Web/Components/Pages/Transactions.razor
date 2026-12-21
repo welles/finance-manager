@@ -87,12 +87,14 @@
         await Reload();
     }
 
-    private async Task Reload()
+    /// <param name="keepLoaded">Reload as many as are shown (after an edit), instead of the first page (new filter).</param>
+    private async Task Reload(bool keepLoaded = false)
     {
-        var page = await Queries.SearchAsync(_search, 0, PageSize + 1, _accountId, _categoryId);
+        var take = keepLoaded ? Math.Max(PageSize, _transactions.Count) : PageSize;
+        var page = await Queries.SearchAsync(_search, 0, take + 1, _accountId, _categoryId);
         _transactions.Clear();
-        _transactions.AddRange(page.Take(PageSize));
-        _hasMore = page.Count > PageSize;
+        _transactions.AddRange(page.Take(take));
+        _hasMore = page.Count > take;
     }
 
     private async Task LoadMore()
@@ -102,12 +104,13 @@
         _hasMore = page.Count > PageSize;
     }
 
-    // After a sync or a change of an account (names, transfers).
+    // After a sync or a change of an account (names, transfers) or of categories: the list keeps its length, so a
+    // booking far down stays in view after correcting it.
     private void OnSyncCompleted() => _ = InvokeAsync(async () =>
     {
         _accounts = await Accounts.GetAccountsAsync();
         _categories = await Categories.GetCategoriesAsync();
-        await Reload();
+        await Reload(keepLoaded: true);
         StateHasChanged();
     });
 

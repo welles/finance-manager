@@ -82,13 +82,14 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
     }
 
     /// <summary>The user's choice for one booking; with <paramref name="remember"/> also for every other booking with
-    /// this counterparty in the same direction, now and in future (except other choices of the user).</summary>
+    /// this counterparty in the same direction, now and in future (except other choices of the user). No category
+    /// is a choice too: neither rules nor Claude give the booking one again.</summary>
     public async Task SetCategoryAsync(int transactionId, int? categoryId, bool remember, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var t = await db.Transactions.SingleAsync(x => x.Id == transactionId, ct);
         t.CategoryId = categoryId;
-        t.CategorySource = categoryId is null ? CategorySource.None : CategorySource.User;
+        t.CategorySource = CategorySource.User;
         var key = CounterpartyKey.For(t);
         var incoming = t.AmountMinor > 0;
         if (remember && key is not null && categoryId is { } category)
@@ -135,17 +136,27 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
     {
         var rules = await db.CategoryRules.AsNoTracking().ToDictionaryAsync(r => (r.Counterparty, r.Incoming), r => r.CategoryId, ct);
         if (rules.Count == 0) return 0;
-        var transactions = await db.Transactions.Where(t => t.CategorySource != CategorySource.User && t.TransferAccountId == null).ToListAsync(ct);
-        var changed = 0;
-        foreach (var t in transactions)
+        // Only the columns the rules need, not the raw JSON of every booking.
+        var candidates = await db.Transactions.AsNoTracking()
+            .Where(t => t.CategorySource != CategorySource.User && t.TransferAccountId == null)
+            .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban, t.AmountMinor, t.CategoryId, t.CategorySource })
+            .ToListAsync(ct);
+        var byCategory = new Dictionary<int, List<int>>();
+        foreach (var t in candidates)
         {
-            if (CounterpartyKey.For(t) is not { } key || !rules.TryGetValue((key, t.AmountMinor > 0), out var category)) continue;
+            if (CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban) is not { } key
+                || !rules.TryGetValue((key, t.AmountMinor > 0), out var category)) continue;
             if (t.CategoryId == category && t.CategorySource == CategorySource.Rule) continue;
-            t.CategoryId = category;
-            t.CategorySource = CategorySource.Rule;
-            changed++;
+            (byCategory.TryGetValue(category, out var ids) ? ids : byCategory[category] = []).Add(t.Id);
         }
-        await db.SaveChangesAsync(ct);
+        var changed = 0;
+        foreach (var (category, ids) in byCategory)
+        {
+            // Conditional: a choice the user made meanwhile stays.
+            changed += await db.Transactions
+                .Where(t => ids.Contains(t.Id) && t.CategorySource != CategorySource.User && t.TransferAccountId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, category).SetProperty(t => t.CategorySource, CategorySource.Rule), ct);
+        }
         return changed;
     }
 }

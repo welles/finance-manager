@@ -29,7 +29,8 @@ public sealed class RecurringTests : IAsyncDisposable
 
         var found = await _server.Get<RecurringPayments>().FindAsync();
 
-        Assert.Equal(["Vermieter", "Netflix"], found.Select(p => p.Label));
+        Assert.Equal(["Vermieter", "Netflix", "Haftpflicht AG"], found.Select(p => p.Label));
+        Assert.Equal((Interval.Yearly, new DateOnly(2026, 7, 1)), (found[2].Interval, found[2].NextDate));
         var rent = found[0];
         Assert.Equal((Interval.Monthly, 900m, new DateOnly(2026, 7, 1), 10800m), (rent.Interval, rent.LastAmount, rent.NextDate, rent.YearlyCost));
         Assert.True(found[1].Increased);
@@ -42,12 +43,17 @@ public sealed class RecurringTests : IAsyncDisposable
         var today = new DateOnly(2026, 6, 15);
         var bookings = new List<Transaction>();
         foreach (var d in new[] { "2023-07-01", "2024-07-01", "2025-07-01" }) bookings.Add(T("Haftpflicht AG", -60_00, d));
+        foreach (var d in new[] { "2024-09-01", "2025-09-01" }) bookings.Add(T("ADAC", -94_00, d));
+        // Two payments a month apart are not enough for a monthly one.
+        foreach (var d in new[] { "2026-05-20", "2026-06-20" }) bookings.Add(T("Einmalig", -10_00, d));
         foreach (var d in new[] { "2026-01-15", "2026-04-15", "2026-07-15" }) bookings.Add(T("Allianz", -100_00, d));
         foreach (var d in new[] { "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01" }) bookings.Add(T("Allianz", -20_00, d));
 
         var found = RecurringPayments.Find(bookings, today);
 
         Assert.Contains(found, p => p.Label == "Haftpflicht AG" && p.Interval == Interval.Yearly && p.MonthlyCost == 5m);
+        Assert.Contains(found, p => p.Label == "ADAC" && p.Interval == Interval.Yearly && p.NextDate == new DateOnly(2026, 9, 1));
+        Assert.DoesNotContain(found, p => p.Label == "Einmalig");
         Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Quarterly && p.LastAmount == 100m);
         Assert.Contains(found, p => p.Label == "Allianz" && p.Interval == Interval.Monthly && p.LastAmount == 20m);
     }

@@ -16,11 +16,15 @@ public sealed class FakeClassifier : ICategoryClassifier
     public List<IReadOnlyList<ClassificationItem>> Requests { get; } = [];
     public Exception? FailWith { get; set; }
 
+    /// <summary>Runs while the request is "in flight", before Claude answers.</summary>
+    public Func<Task>? WhileAsking { get; set; }
+
     public Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
         IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct)
     {
         Requests.Add(items);
         if (FailWith is not null) throw FailWith;
+        if (WhileAsking is { } whileAsking) { WhileAsking = null; whileAsking().GetAwaiter().GetResult(); }
         IReadOnlyDictionary<int, string> result = items
             .Where(i => i.Counterparty is not null && ByCounterparty.ContainsKey(i.Counterparty))
             .ToDictionary(i => i.Id, i => ByCounterparty[i.Counterparty!]);
@@ -162,6 +166,63 @@ public sealed class CategoryTests : IAsyncDisposable
         await Categories.DeleteRuleAsync(rule.Id);
         Assert.Equal(((string?)null, CategorySource.None), await CategoryOf(boughtAgain));
         Assert.Equal(("Spenden & Geschenke", CategorySource.User), await CategoryOf(bought));
+    }
+
+    [Fact]
+    public async Task A_choice_made_while_claude_is_asked_is_kept()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["Kino"] = "Freizeit & Reisen";
+        _claude.ByCounterparty["Bäcker"] = "Lebensmittel";
+        var cinema = await Add(_giro, -12_00, "2026-06-10", "Kino");
+        var bakery = await Add(_giro, -3_00, "2026-06-11", "Bäcker");
+        var gifts = await Id("Spenden & Geschenke");
+        var food = await Id("Lebensmittel");
+        _claude.WhileAsking = async () =>
+        {
+            await Categories.SetCategoryAsync(cinema, gifts, remember: false);
+            await Categories.DeleteCategoryAsync(food);
+        };
+
+        var result = await Categorizer.RunAsync();
+
+        Assert.Equal(("Spenden & Geschenke", CategorySource.User), await CategoryOf(cinema));
+        Assert.Equal(((string?)null, CategorySource.None), await CategoryOf(bakery)); // its category is gone: open again
+        Assert.Equal((0, (string?)null), (result.ByClaude, result.Error));
+    }
+
+    [Fact]
+    public async Task No_category_is_a_choice_too()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["Amazon"] = "Shopping";
+        var bought = await Add(_giro, -30_00, "2026-06-01", "Amazon");
+        await Categorizer.RunAsync();
+
+        await Categories.SetCategoryAsync(bought, null, remember: true);
+        _claude.Requests.Clear();
+        await Categorizer.RunAsync();
+
+        Assert.Equal(((string?)null, CategorySource.User), await CategoryOf(bought));
+        Assert.Empty(_claude.Requests);
+        Assert.Empty(await Categories.GetRulesAsync());
+    }
+
+    [Fact]
+    public async Task A_booking_that_turns_out_a_transfer_loses_its_category()
+    {
+        await SeedAccounts();
+        _claude.ByCounterparty["Tagesgeld"] = "Sonstiges";
+        var toSavings = await Add(_giro, -200_00, "2026-06-10", "Tagesgeld", iban: "DE89370400440532013000");
+        await Categorizer.RunAsync();
+        Assert.Equal(("Sonstiges", CategorySource.Ai), await CategoryOf(toSavings));
+
+        await _server.Get<AccountService>().UpdateAsync(_savings.Id, null, AccountKind.Savings, "DE89 3704 0044 0532 0130 00");
+
+        Assert.Equal(((string?)null, CategorySource.None), await CategoryOf(toSavings));
+        var queries = _server.Get<TransactionQueries>();
+        Assert.Empty(await queries.SearchAsync(null, 0, 10, categoryId: await Id("Sonstiges")));
+        Assert.Equal(0, await Categorizer.CountOpenAsync());
     }
 
     [Fact]

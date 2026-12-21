@@ -184,7 +184,7 @@ public sealed class CategoryRule
 {
     public int Id { get; set; }
 
-    /// <summary>The counterparty: IBAN, else the name reduced to letters (see <see cref="Services.CounterpartyKey"/>).</summary>
+    /// <summary>The counterparty: its name reduced to letters, else its IBAN (see <see cref="Services.CounterpartyKey"/>).</summary>
     public required string Counterparty { get; set; }
 
     /// <summary>Money coming in (refunds of a shop) and going out are told apart.</summary>
