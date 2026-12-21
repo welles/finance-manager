@@ -50,8 +50,15 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // Three yearly payments reach back up to three years while the fourth is not yet due; a little more for late ones.
         var since = today.AddDays(-(3 * 365 + 45));
-        var debits = await db.Transactions.AsNoTracking().Include(t => t.Category)
+        // Only the columns the detection needs, not the raw JSON of every booking.
+        var debits = await db.Transactions.AsNoTracking()
             .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= since)
+            .Select(t => new Transaction
+            {
+                Id = t.Id, ExternalId = t.ExternalId, Currency = t.Currency, AmountMinor = t.AmountMinor, BookingDate = t.BookingDate,
+                CounterpartyName = t.CounterpartyName, CounterpartyIban = t.CounterpartyIban,
+                Category = t.CategoryId == null ? null : new Category { Name = t.Category!.Name },
+            })
             .ToListAsync(ct);
         return Find(debits, today);
     }
@@ -66,8 +73,14 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
             {
                 if (Recurring(stream, today) is { } payment) found.Add(payment);
                 // Two contracts of similar amounts merge into a stream of no interval: apart by exact amount they may.
-                else found.AddRange(stream.GroupBy(t => t.AmountMinor).Where(g => g.Count() < stream.Count)
-                    .Select(g => Recurring(g.ToList(), today)).OfType<RecurringPayment>());
+                // Only where few exact amounts make up nearly the whole stream (not a shop where two purchases happen
+                // to cost the same), and with three payments each.
+                else
+                {
+                    var exact = stream.GroupBy(t => t.AmountMinor).Where(g => g.Count() >= 3 && g.Count() < stream.Count).ToList();
+                    if (exact.Sum(g => g.Count()) * 4 >= stream.Count * 3)
+                        found.AddRange(exact.Select(g => Recurring(g.ToList(), today, minimum: 3)).OfType<RecurringPayment>());
+                }
             }
         }
         return found.OrderByDescending(p => p.MonthlyCost).ToList();
@@ -85,7 +98,8 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         return streams;
     }
 
-    private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today)
+    /// <param name="minimum">Payments needed; by default three, two for yearly ones.</param>
+    private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today, int? minimum = null)
     {
         if (stream.Count < 2) return null;
         var gaps = stream.Zip(stream.Skip(1), (a, b) => b.BookingDate.DayNumber - a.BookingDate.DayNumber).Order().ToList();
@@ -93,7 +107,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance);
         if (match.Days == 0) return null;
         // Three payments, but two for yearly ones: the bank gives two years of history at first.
-        if (stream.Count < (match.Interval == Interval.Yearly ? 2 : 3)) return null;
+        if (stream.Count < (minimum ?? (match.Interval == Interval.Yearly ? 2 : 3))) return null;
         // Most gaps must fit, a missed or doubled month aside.
         if (gaps.Count(g => Math.Abs(g - match.Days) <= match.Tolerance) * 4 < gaps.Count * 3) return null;
 
