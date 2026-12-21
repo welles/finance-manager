@@ -16,7 +16,8 @@ namespace FinanceManager.Web.Services;
 /// amount on another within <see cref="PairWindowDays"/> days, the closest dates first, each transaction in one pair
 /// at most, complete pairs found by IBAN first. Only where a missing IBAN explains why rule 1 did not find it: one
 /// side already points to the other account, or one of the two accounts has no IBAN from the bank. A side naming a
-/// foreign IBAN although its partner's IBAN is known is a payment with somebody else.</item>
+/// foreign IBAN is a payment with somebody else, unless the partner has no known IBAN and the one named is at the
+/// own accounts' bank.</item>
 /// </list>
 /// </remarks>
 public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, ILogger<TransferDetector> log)
@@ -93,10 +94,14 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
         foreach (var (id, other) in byIban) if (other is not null) links[id] = other;
 
         // A side fits a partner on account `partner` if rule 1 points there, or it names no IBAN, or the partner has
-        // no IBAN we know (so the one named may well be the partner's).
+        // no IBAN we know and the one named is at the bank of the own accounts (so it may well be the partner's; a
+        // payment to the landlord is not).
         bool Fits(Transaction side, int partner) =>
             byIban[side.Id] is { } known ? known == partner
-            : side.CounterpartyIban is null || accountById[partner].OwnIban is null;
+            : side.CounterpartyIban is not { } named || (accountById[partner].OwnIban is null && AtOwnBank(Normalize(named)));
+
+        // Without any own IBAN there is no bank code to compare with.
+        bool AtOwnBank(string iban) => bankCodes.Count == 0 || (IsGerman(iban) && bankCodes.Contains(iban[4..12]));
 
         var taken = new HashSet<int>();
         foreach (var group in transactions.Where(t => t.AmountMinor != 0).GroupBy(t => (t.Currency, Math.Abs(t.AmountMinor))))
