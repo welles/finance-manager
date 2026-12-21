@@ -59,6 +59,31 @@ public sealed class RecurringTests : IAsyncDisposable
     }
 
     [Fact]
+    public void Price_increase_only_for_a_recent_change_from_a_stable_price()
+    {
+        var today = new DateOnly(2026, 6, 15);
+        var bookings = new List<Transaction>();
+        // Changed a year ago: no longer news.
+        foreach (var (d, a) in new[] { ("2025-04-03", -9_99L), ("2025-05-03", -9_99L), ("2025-06-03", -10_99L), ("2025-07-03", -10_99L),
+            ("2025-08-03", -10_99L), ("2025-09-03", -10_99L), ("2025-10-03", -10_99L), ("2025-11-03", -10_99L), ("2025-12-03", -10_99L),
+            ("2026-01-03", -10_99L), ("2026-02-03", -10_99L), ("2026-03-03", -10_99L), ("2026-04-03", -10_99L), ("2026-05-03", -10_99L),
+            ("2026-06-03", -10_99L) })
+            bookings.Add(T("Spotify", a, d));
+        // A phone bill that varies every month.
+        foreach (var (d, a) in new[] { ("2026-02-10", -19_80L), ("2026-03-10", -21_30L), ("2026-04-10", -18_90L), ("2026-05-10", -20_10L), ("2026-06-10", -21_00L) })
+            bookings.Add(T("Telekom", a, d));
+        // Two contracts at one insurer, close in amount, on different days.
+        foreach (var d in new[] { "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01" }) bookings.Add(T("Versicherung", -20_00, d));
+        foreach (var d in new[] { "2026-02-15", "2026-03-15", "2026-04-15", "2026-05-15", "2026-06-15" }) bookings.Add(T("Versicherung", -22_00, d));
+
+        var found = RecurringPayments.Find(bookings, today);
+
+        Assert.False(found.Single(p => p.Label == "Spotify").Increased);
+        Assert.False(found.Single(p => p.Label == "Telekom").Increased);
+        Assert.Equal([20m, 22m], found.Where(p => p.Label == "Versicherung").Select(p => p.LastAmount).Order());
+    }
+
+    [Fact]
     public async Task Page_lists_them_with_the_monthly_sum()
     {
         await Seed();

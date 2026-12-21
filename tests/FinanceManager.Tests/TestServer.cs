@@ -39,11 +39,14 @@ public sealed class TestServer(
         builder.UseSetting("CloudflareAccess:Audience", Audience);
         builder.UseSetting("FinanceManager:DataProtectionKeysPath", Path.Combine(_dir, "keys"));
         builder.UseSetting("FinanceManager:Sync:Enabled", "false");
+        builder.UseSetting("Anthropic:ApiKey", "");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
         builder.ConfigureServices(s =>
         {
             s.Replace(ServiceDescriptor.Singleton(keyProvider ?? new StaticKeyProvider(SigningKey)));
             s.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+            // Never the real Claude API, even with Anthropic__ApiKey in the environment; tests that need one bring a fake.
+            s.Replace(ServiceDescriptor.Singleton<FinanceManager.Web.Services.ICategoryClassifier>(new FakeClassifier { IsConfigured = false }));
             services?.Invoke(s);
         });
     }

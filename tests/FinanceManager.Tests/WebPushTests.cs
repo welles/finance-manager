@@ -95,7 +95,7 @@ public sealed class NotificationServiceTests : IAsyncDisposable
     {
         var key = await Service.GetPublicKeyAsync();
         await using var db = _server.Db();
-        var stored = await db.Settings.SingleAsync();
+        var stored = await db.Settings.SingleAsync(s => s.Key == "vapid-private-key");
 
         // A second service on the same database (as after a restart) reads the stored key.
         using var restarted = new NotificationService(_server.Get<IDbContextFactory<FinanceManager.Web.Data.AppDbContext>>(),
