@@ -71,8 +71,79 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         var n = Assert.Single(await Notifications());
-        Assert.Equal(($"duplicate:{first}:{second}", "Doppelte Abbuchung?"), (n.Key, n.Title));
+        Assert.Equal(($"duplicate:{first}", "Doppelte Abbuchung?"), (n.Key, n.Title));
         Assert.Equal("2 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen.", n.Body);
+    }
+
+    [Fact]
+    public async Task Three_equal_debits_give_one_alert_with_the_count()
+    {
+        await Seed();
+        var first = await Add("Zalando", 49_99, "2026-06-11", Now);
+        await Add("Zalando", 49_99, "2026-06-11", Now);
+        await Add("Zalando", 49_99, "2026-06-12", Now);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(($"duplicate:{first}", "Mehrfache Abbuchung?", "3 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen."),
+            (n.Key, n.Title, n.Body));
+    }
+
+    [Fact]
+    public async Task A_yearly_payment_a_little_over_a_year_later_is_no_first_payment()
+    {
+        await Seed();
+        await Add("Versicherung AG", 600_00, "2025-05-25", LongAgo); // 386 days before
+        await Add("Versicherung AG", 600_00, "2026-06-14", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task With_one_or_two_earlier_payments_the_largest_one_is_the_measure()
+    {
+        await Seed();
+        await Add("Shop", 10_00, "2026-05-10", LongAgo);
+        var big = await Add("Shop", 5000_00, "2026-06-14", Now);
+        await Add("Café", 4_00, "2026-05-10", LongAgo);
+        await Add("Café", 30_00, "2026-06-14", Now); // more than double, but not 50 € more
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(($"unusual:{big}", "5.000,00 € an Shop am 14. Juni, bisher höchstens 10,00 €."), (n.Key, n.Body));
+    }
+
+    [Fact]
+    public async Task The_same_price_increase_is_reported_once_over_the_following_payments()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-02-05", "2026-03-05", "2026-04-05", "2026-05-05" }) await Add("Netflix", 12_99, d, LongAgo);
+        await Add("Netflix", 13_99, "2026-06-05", Now);
+        await Alerts.CheckAsync();
+
+        // A month later the next payment at the new price comes in.
+        _server.Time.Advance(TimeSpan.FromDays(30));
+        await Add("Netflix", 13_99, "2026-07-05", _server.Time.GetUtcNow());
+        await Alerts.CheckAsync();
+
+        Assert.Equal(["Preiserhöhung"], (await Notifications()).Select(n => n.Title));
+    }
+
+    [Fact]
+    public async Task A_price_increase_is_found_also_for_counterparties_known_only_by_iban()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-02-05", "2026-03-05", "2026-04-05", "2026-05-05" })
+            await Add(null, 9_99, d, LongAgo, iban: "DE89370400440532013000");
+        await Add(null, 10_99, "2026-06-05", Now, iban: "DE89370400440532013000");
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal("DE89370400440532013000 kostet jetzt 10,99 € statt 9,99 €.", Assert.Single(await Notifications()).Body);
     }
 
     [Fact]
@@ -168,13 +239,14 @@ public sealed class AlertTests : IAsyncDisposable
         return (await categories.SaveCategoryAsync(c.Id, c.Name, c.Description, amount)).Id;
     }
 
-    private async Task<int> Add(string counterparty, long debitMinor, string date, DateTimeOffset imported, int? category = null, Account? account = null)
+    private async Task<int> Add(string? counterparty, long debitMinor, string date, DateTimeOffset imported, int? category = null,
+        Account? account = null, string? iban = null)
     {
         await using var db = _server.Db();
         var t = new Transaction
         {
             AccountId = (account ?? _giro).Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = -debitMinor,
-            BookingDate = DateOnly.Parse(date), CounterpartyName = counterparty, ImportedAt = imported, UpdatedAt = imported,
+            BookingDate = DateOnly.Parse(date), CounterpartyName = counterparty, CounterpartyIban = iban, ImportedAt = imported, UpdatedAt = imported,
             CategoryId = category, CategorySource = category is null ? CategorySource.None : CategorySource.User,
         };
         db.Transactions.Add(t);

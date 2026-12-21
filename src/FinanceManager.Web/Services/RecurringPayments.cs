@@ -22,7 +22,8 @@ public sealed record RecurringPayment(
     DateOnly LastDate,
     DateOnly NextDate,
     int Count,
-    decimal? PreviousAmount)
+    decimal? PreviousAmount,
+    string? Counterparty = null)
 {
     /// <summary>What it costs a year at the last amount.</summary>
     public decimal YearlyCost => LastAmount * Interval switch
@@ -116,7 +117,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
         var label = stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
-            PriceBefore(stream, match.Days) is { } before ? -before / 100m : null);
+            PriceBefore(stream, match.Days) is { } before ? -before / 100m : null, CounterpartyKey.For(last));
     }
 
     private static bool Fits((Interval Interval, int Days, int Tolerance) i, int count, List<int> gaps, int? minimum)
