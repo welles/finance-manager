@@ -49,7 +49,7 @@ public sealed class ReminderTests : IAsyncDisposable
         await At(new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero));
         var first = Assert.Single(await Notifications());
         Assert.Equal("Kontozugriff läuft ab", first.Title);
-        Assert.Equal("Der Zugriff auf C24 Bank endet am 12. Dezember (in 13 Tagen). Erneuere die Verbindung in den Einstellungen.", first.Body);
+        Assert.Equal("Der Zugriff auf C24 Bank endet am Samstag, 12. Dezember. Erneuere die Verbindung in den Einstellungen.", first.Body);
         Assert.Equal("/settings", first.Url);
         Assert.Equal("Kontozugriff läuft ab", _browser.Decrypt(Assert.Single(_push.Requests).Body).GetProperty("title").GetString());
 
@@ -57,15 +57,15 @@ public sealed class ReminderTests : IAsyncDisposable
         await At(new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero));
         var latest = await Notifications();
         Assert.Equal(2, latest.Count);
-        Assert.Contains("(morgen)", latest[0].Body);
+        Assert.Equal("Kontozugriff läuft ab", latest[0].Title);
     }
 
     [Fact]
-    public async Task Consent_ending_today_says_so()
+    public async Task Consent_ending_today_is_reminded_once()
     {
         await Connect(); // valid until 12 December 2026, 10:00 UTC
         await At(new DateTimeOffset(2026, 12, 12, 8, 0, 0, TimeSpan.Zero));
-        Assert.Contains("endet am 12. Dezember (heute)", Assert.Single(await Notifications()).Body);
+        Assert.Equal("Kontozugriff läuft ab", Assert.Single(await Notifications()).Title);
     }
 
     [Fact]

@@ -40,6 +40,33 @@ window.fmPush = (() => {
     return { supported: true, standalone: standalone(), permission, userAgent: userAgent(), subscription: subscription?.toJSON() ?? null, previousEndpoint };
   }
 
+  async function subscribeNow(publicKey) {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return describe(null, permission);
+    const push = (await registration()).pushManager;
+    let subscription = await push.getSubscription();
+    // Subscribed for another server key (e.g. after a new database): unusable, replace it.
+    const key = subscription?.options?.applicationServerKey;
+    if (subscription && key && toBase64Url(key) !== publicKey) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
+    subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
+    return describe(subscription, permission);
+  }
+
+  // Safari asks for the permission only within the user's tap, not when the server asks later over the circuit: the
+  // button (data-fm-push-key) starts it right in the click, the server then picks up the result with subscribe().
+  let pending = null;
+  document.addEventListener(
+    "click",
+    (event) => {
+      const button = event.target.closest?.("[data-fm-push-key]");
+      if (button && !button.disabled && supported()) pending = subscribeNow(button.dataset.fmPushKey);
+    },
+    true,
+  );
+
   return {
     // A subscription for another server key (made before the database was new) cannot receive anything: none.
     async state(publicKey) {
@@ -55,19 +82,11 @@ window.fmPush = (() => {
       return describe(subscription, Notification.permission, previous);
     },
 
-    async subscribe(publicKey) {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") return describe(null, permission);
-      const push = (await registration()).pushManager;
-      let subscription = await push.getSubscription();
-      // Subscribed for another server key (e.g. after a new database): unusable, replace it.
-      const key = subscription?.options?.applicationServerKey;
-      if (subscription && key && toBase64Url(key) !== publicKey) {
-        await subscription.unsubscribe();
-        subscription = null;
-      }
-      subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
-      return describe(subscription, permission);
+    // The subscription the click on the button started, else (no such button) one started now.
+    subscribe(publicKey) {
+      const result = pending ?? subscribeNow(publicKey);
+      pending = null;
+      return result;
     },
 
     remember,

@@ -43,14 +43,10 @@ public sealed class ReminderService(IDbContextFactory<AppDbContext> dbFactory, N
             var stage = ConsentStages.Where(days => left <= TimeSpan.FromDays(days)).DefaultIfEmpty().Min();
             if (stage > 0)
             {
-                // Calendar days, as the text names the date: the 12th is "morgen" on the 11th at any hour.
-                var end = TimeZoneInfo.ConvertTime(validUntil, time.LocalTimeZone);
-                var days = DateOnly.FromDateTime(end.DateTime).DayNumber
-                    - DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, time.LocalTimeZone).DateTime).DayNumber;
-                var date = end.ToString("d. MMMM", Culture);
-                var when = days switch { 0 => "heute", 1 => "morgen", _ => $"in {days} Tagen" };
+                // Only the absolute date: a push sent again later (see NotificationService.RetryPendingAsync) stays true.
+                var date = TimeZoneInfo.ConvertTime(validUntil, time.LocalTimeZone).ToString("dddd, d. MMMM", Culture);
                 await notifications.NotifyAsync($"consent-expiring:{connection.Id}:{stage}", "Kontozugriff läuft ab",
-                    $"Der Zugriff auf {connection.AspspName} endet am {date} ({when}). " +
+                    $"Der Zugriff auf {connection.AspspName} endet am {date}. " +
                     "Erneuere die Verbindung in den Einstellungen.", "/settings", ct);
             }
         }

@@ -84,7 +84,8 @@
             }
             else
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="Enable">Auf diesem Gerät aktivieren</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="Enable"
+                           data-fm-push-key="@_publicKey">Auf diesem Gerät aktivieren</MudButton>
             }
         </MudCardActions>
     }
@@ -96,20 +97,31 @@
     private List<PushSubscription> _devices = [];
     private bool _busy;
 
+    /// <summary>On the enable button: app.js asks for the permission right in the tap (Safari wants it there).</summary>
+    private string? _publicKey;
+
     /// <summary>This browser's entry among the devices.</summary>
     private int? CurrentId => _state?.Subscription is { } s ? _devices.FirstOrDefault(d => d.Endpoint == s.Endpoint)?.Id : null;
 
-    protected override async Task OnInitializedAsync() => _devices = await Notifications.GetSubscriptionsAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _devices = await Notifications.GetSubscriptionsAsync();
+        _publicKey = await Notifications.GetPublicKeyAsync();
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         try
         {
-            _state = await PushInterop.GetStateAsync(JS, await Notifications.GetPublicKeyAsync());
+            _state = await PushInterop.GetStateAsync(JS, _publicKey!);
             await PushInterop.RefreshAsync(JS, Notifications, _state, PushInterop.Origin(Navigation));
         }
-        catch (JSException e)
+        catch (Exception e) when (e is JSDisconnectedException or TaskCanceledException)
+        {
+            return; // The page is gone.
+        }
+        catch (Exception e) when (e is JSException or ArgumentException)
         {
             _state = new BrowserPushState(false, false, null, null, null);
             Snackbar.Add("Push nicht verfügbar: " + e.Message, Severity.Warning);
@@ -123,7 +135,7 @@
         _busy = true;
         try
         {
-            _state = await PushInterop.SubscribeAsync(JS, await Notifications.GetPublicKeyAsync());
+            _state = await PushInterop.SubscribeAsync(JS, _publicKey!);
             if (_state.Permission != "granted")
             {
                 Snackbar.Add("Ohne Erlaubnis keine Benachrichtigungen", Severity.Warning);
@@ -133,7 +145,7 @@
             _devices = await Notifications.GetSubscriptionsAsync();
             if (id is { } subscription) await Test(subscription);
         }
-        catch (JSException e)
+        catch (Exception e) when (e is JSException or ArgumentException or TaskCanceledException)
         {
             Snackbar.Add("Aktivieren fehlgeschlagen: " + e.Message, Severity.Error);
         }
@@ -154,7 +166,7 @@
             _devices = await Notifications.GetSubscriptionsAsync();
             Snackbar.Add("Benachrichtigungen auf diesem Gerät deaktiviert", Severity.Success);
         }
-        catch (JSException e)
+        catch (Exception e) when (e is JSException or TaskCanceledException)
         {
             Snackbar.Add("Deaktivieren fehlgeschlagen: " + e.Message, Severity.Error);
         }
