@@ -51,7 +51,7 @@ namespace FinanceManager.Web.Data.Migrations
                 defaultValue: false);
 
             // Existing accounts: a first guess from their name, as Account.GuessKind does for new ones.
-            migrationBuilder.Sql("UPDATE accounts SET Kind = 'Savings' WHERE Name LIKE '%Tagesgeld%' OR Name LIKE '%Spar%';");
+            migrationBuilder.Sql("UPDATE accounts SET Kind = 'Savings' WHERE Name LIKE '%Tagesgeld%';");
             migrationBuilder.Sql("UPDATE accounts SET Kind = 'Pocket' WHERE Kind = 'Checking' AND Name LIKE '%Pocket%';");
 
             migrationBuilder.AddColumn<string>(

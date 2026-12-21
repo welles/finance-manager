@@ -52,6 +52,7 @@
         _accounts = await Accounts.GetAccountsAsync();
         await Reload();
         SyncService.Completed += OnSyncCompleted;
+        Accounts.Changed += OnSyncCompleted;
     }
 
     private async Task Search(string? value)
@@ -81,11 +82,17 @@
         _hasMore = page.Count > PageSize;
     }
 
+    // After a sync or a change of an account (names, transfers).
     private void OnSyncCompleted() => _ = InvokeAsync(async () =>
     {
+        _accounts = await Accounts.GetAccountsAsync();
         await Reload();
         StateHasChanged();
     });
 
-    public void Dispose() => SyncService.Completed -= OnSyncCompleted;
+    public void Dispose()
+    {
+        SyncService.Completed -= OnSyncCompleted;
+        Accounts.Changed -= OnSyncCompleted;
+    }
 }

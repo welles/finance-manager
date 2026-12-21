@@ -10,9 +10,13 @@ namespace FinanceManager.Web.Services;
 /// Two rules:
 /// <list type="number">
 /// <item>The counterparty's IBAN is that of another own account (from the bank or entered by the user), or a German
-/// IBAN that ends in the account number of an own account the bank gives without IBAN.</item>
-/// <item>Pairs (C24 gives the Tagesgeld no IBAN): a debit on one own account and a credit of the same amount on
-/// another within <see cref="PairWindowDays"/> days, the closest dates first, each transaction in one pair at most.</item>
+/// IBAN at the bank of the own accounts that ends in the account number of an own account the bank gives without
+/// IBAN.</item>
+/// <item>Pairs, for the Tagesgeld that C24 gives without IBAN: a debit on one own account and a credit of the same
+/// amount on another within <see cref="PairWindowDays"/> days, the closest dates first, each transaction in one pair
+/// at most. Only where a missing IBAN explains why rule 1 did not find it: one side already points to the other
+/// account, or one of the two accounts has no IBAN we know. A side naming a foreign IBAN although its partner's IBAN
+/// is known is a payment with somebody else.</item>
 /// </list>
 /// </remarks>
 public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, ILogger<TransferDetector> log)
@@ -20,28 +24,39 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
     /// <summary>Bookings of the two sides may be a day or two apart (weekends, value dates).</summary>
     internal const int PairWindowDays = 3;
 
+    /// <summary>Shorter numbers match too many foreign IBANs.</summary>
+    private const int MinAccountNumberDigits = 5;
+
+    private readonly SemaphoreSlim _lock = new(1, 1);
+
     /// <summary>Returns the number of transactions whose link changed.</summary>
     public async Task<int> DetectAsync(CancellationToken ct = default)
     {
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var accounts = await db.Accounts.AsNoTracking().ToListAsync(ct);
-        var transactions = await db.Transactions.ToListAsync(ct);
-        var links = Assign(accounts, transactions);
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var accounts = await db.Accounts.AsNoTracking().ToListAsync(ct);
+            var transactions = await db.Transactions.AsNoTracking().ToListAsync(ct);
+            var links = Assign(accounts, transactions);
+            var changes = transactions.Where(t => t.TransferAccountId != links.GetValueOrDefault(t.Id)).ToList();
+            if (changes.Count == 0) return 0;
 
-        var changed = 0;
-        foreach (var t in transactions)
-        {
-            var link = links.GetValueOrDefault(t.Id);
-            if (t.TransferAccountId == link) continue;
-            t.TransferAccountId = link;
-            changed++;
+            // Row by row by id: a pending transaction the sync replaced meanwhile is simply no longer there.
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            foreach (var t in changes)
+            {
+                var link = links.GetValueOrDefault(t.Id);
+                await db.Transactions.Where(x => x.Id == t.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.TransferAccountId, link), ct);
+            }
+            await tx.CommitAsync(ct);
+            log.LogInformation("Transfers between own accounts: {Changed} transactions relinked", changes.Count);
+            return changes.Count;
         }
-        if (changed > 0)
+        finally
         {
-            await db.SaveChangesAsync(ct);
-            log.LogInformation("Transfers between own accounts: {Changed} transactions relinked", changed);
+            _lock.Release();
         }
-        return changed;
     }
 
     internal static Dictionary<int, int?> Assign(IReadOnlyList<Account> accounts, IReadOnlyList<Transaction> transactions)
@@ -49,9 +64,13 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
         var links = new Dictionary<int, int?>();
         if (accounts.Count < 2) return links;
 
+        var accountById = accounts.ToDictionary(a => a.Id);
         var accountByIban = accounts.Where(a => a.OwnIban is not null)
             .GroupBy(a => Normalize(a.OwnIban!)).ToDictionary(g => g.Key, g => g.First().Id);
-        var byNumber = accounts.Where(a => a.OwnIban is null && Digits(a.AccountNumber) is { Length: > 0 and <= 10 })
+        // German IBAN: DEkk + 8-digit bank code + 10-digit account number. Account numbers only count at the bank
+        // of the own accounts with IBAN.
+        var bankCodes = accountByIban.Keys.Where(IsGerman).Select(i => i[4..12]).ToHashSet();
+        var byNumber = accounts.Where(a => a.OwnIban is null && Digits(a.AccountNumber) is { Length: >= MinAccountNumberDigits and <= 10 })
             .GroupBy(a => Digits(a.AccountNumber)!.PadLeft(10, '0')).ToDictionary(g => g.Key, g => g.First().Id);
 
         int? Resolve(Transaction t)
@@ -59,19 +78,19 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
             if (t.CounterpartyIban is not { } raw) return null;
             var iban = Normalize(raw);
             if (accountByIban.TryGetValue(iban, out var id) && id != t.AccountId) return id;
-            // German IBAN: DEkk + 8-digit bank code + 10-digit account number.
-            if (iban.Length == 22 && iban.StartsWith("DE", StringComparison.Ordinal)
-                && byNumber.TryGetValue(iban[12..], out id) && id != t.AccountId) return id;
+            if (IsGerman(iban) && bankCodes.Contains(iban[4..12]) && byNumber.TryGetValue(iban[12..], out id) && id != t.AccountId) return id;
             return null;
         }
 
         var byIban = transactions.ToDictionary(t => t.Id, Resolve);
         foreach (var (id, other) in byIban) if (other is not null) links[id] = other;
 
-        // Rule 2: pairs of debit and credit of the same amount on two own accounts. Also over transactions rule 1
-        // linked already: the credit on the Tagesgeld names the Girokonto's IBAN, the debit on the Girokonto an IBAN
-        // of the Tagesgeld the bank does not tell us; it finds its account through its partner. A side whose account
-        // is known from rule 1 only pairs with a transaction on that account.
+        // A side fits a partner on account `partner` if rule 1 points there, or it names no IBAN, or the partner has
+        // no IBAN we know (so the one named may well be the partner's).
+        bool Fits(Transaction side, int partner) =>
+            byIban[side.Id] is { } known ? known == partner
+            : side.CounterpartyIban is null || accountById[partner].OwnIban is null;
+
         var taken = new HashSet<int>();
         foreach (var group in transactions.Where(t => t.AmountMinor != 0).GroupBy(t => Math.Abs(t.AmountMinor)))
         {
@@ -82,12 +101,13 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
                 from d in debits
                 from c in credits
                 where d.AccountId != c.AccountId
-                    && (byIban[d.Id] is null || byIban[d.Id] == c.AccountId)
-                    && (byIban[c.Id] is null || byIban[c.Id] == d.AccountId)
+                    && Fits(d, c.AccountId) && Fits(c, d.AccountId)
                     // Two sides both found by IBAN need no pairing.
                     && (byIban[d.Id] is null || byIban[c.Id] is null)
-                    // Both naming a foreign IBAN: two payments with other people that happen to match.
-                    && (byIban[d.Id] is not null || d.CounterpartyIban is null || byIban[c.Id] is not null || c.CounterpartyIban is null)
+                    // A missing IBAN must explain why rule 1 did not find both: else two Girokonto/pocket bookings
+                    // without IBAN (card payment, cash) would pair by chance.
+                    && (byIban[d.Id] is not null || byIban[c.Id] is not null
+                        || accountById[d.AccountId].OwnIban is null || accountById[c.AccountId].OwnIban is null)
                 let distance = Math.Abs(d.BookingDate.DayNumber - c.BookingDate.DayNumber)
                 where distance <= PairWindowDays
                 orderby distance, d.BookingDate, d.Id, c.Id
@@ -105,6 +125,8 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
     }
 
     internal static string Normalize(string iban) => new string(iban.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+
+    private static bool IsGerman(string iban) => iban.Length == 22 && iban.StartsWith("DE", StringComparison.Ordinal);
 
     private static string? Digits(string? text) => text is null ? null : new string(text.Where(char.IsAsciiDigit).ToArray());
 }

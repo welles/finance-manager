@@ -88,9 +88,9 @@ public sealed class Account
     /// <summary>A first guess from what the bank says; the user can change it.</summary>
     public static AccountKind GuessKind(string? cashAccountType, string? product, string? name)
     {
+        // Not "Spar": a pocket may well be called "Sparen".
         var text = $"{product} {name}";
-        if (cashAccountType == "SVGS" || text.Contains("Tagesgeld", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("Spar", StringComparison.OrdinalIgnoreCase)) return AccountKind.Savings;
+        if (cashAccountType == "SVGS" || text.Contains("Tagesgeld", StringComparison.OrdinalIgnoreCase)) return AccountKind.Savings;
         return text.Contains("Pocket", StringComparison.OrdinalIgnoreCase) ? AccountKind.Pocket : AccountKind.Checking;
     }
 }
