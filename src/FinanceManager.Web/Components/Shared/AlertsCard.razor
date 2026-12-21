@@ -1,0 +1,54 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Notifications
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.NotificationImportant" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Warnungen</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Nach jedem Abruf, für neue Buchungen</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudStack Spacing="1">
+            @foreach (var (kind, label, hint) in Kinds)
+            {
+                <MudSwitch T="bool" Value="_enabled.Contains(kind)" ValueChanged="on => Set(kind, on)" Color="Color.Primary">
+                    <MudStack Spacing="0">
+                        <MudText Typo="Typo.body2">@label</MudText>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@hint</MudText>
+                    </MudStack>
+                </MudSwitch>
+            }
+        </MudStack>
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private static readonly (AlertKind Kind, string Label, string Hint)[] Kinds =
+    [
+        (AlertKind.Unusual, "Ungewöhnliche Ausgaben", "Mindestens doppelt so viel wie sonst bei dieser Gegenpartei, oder ab 500 € an eine neue"),
+        (AlertKind.Duplicate, "Doppelte Abbuchungen", "Gleicher Betrag ab 20 € an dieselbe Gegenpartei innerhalb von drei Tagen"),
+        (AlertKind.Budget, "Budgets", "Bei 80 % und bei Überschreitung, einmal im Monat je Kategorie"),
+        (AlertKind.PriceIncrease, "Preiserhöhungen", "Wenn ein Abo oder eine feste Zahlung teurer wird"),
+    ];
+
+    private HashSet<AlertKind> _enabled = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _enabled = await AlertSettings.GetAsync(db);
+    }
+
+    private async Task Set(AlertKind kind, bool on)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await AlertSettings.SetAsync(db, kind, on);
+        _enabled = await AlertSettings.GetAsync(db);
+    }
+}

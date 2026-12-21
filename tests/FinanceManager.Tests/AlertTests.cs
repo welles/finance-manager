@@ -1,0 +1,216 @@
+using System.Net;
+using FinanceManager.Web.Banking;
+using FinanceManager.Web.Data;
+using FinanceManager.Web.Notifications;
+using FinanceManager.Web.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace FinanceManager.Tests;
+
+public sealed class AlertTests : IAsyncDisposable
+{
+    // The test server's clock: 15 June 2026, 10:00 UTC.
+    private readonly TestServer _server = new();
+    private Account _giro = null!, _other = null!;
+    private int _n;
+
+    private AlertService Alerts => _server.Get<AlertService>();
+    private DateTimeOffset Now => _server.Time.GetUtcNow();
+    private DateTimeOffset LongAgo => Now.AddDays(-200);
+
+    [Fact]
+    public async Task Unusually_high_spending_at_a_known_counterparty_is_reported_once()
+    {
+        await Seed();
+        foreach (var (d, a) in new[] { ("2026-03-02", 28_00L), ("2026-04-02", 31_00L), ("2026-05-02", 30_00L) }) await Add("REWE", a, d, LongAgo);
+        var big = await Add("REWE", 95_00, "2026-06-12", Now);
+        await Add("Bäcker", 3_00, "2026-03-01", LongAgo);
+        await Add("Bäcker", 3_00, "2026-04-01", LongAgo);
+        await Add("Bäcker", 3_00, "2026-05-01", LongAgo);
+        await Add("Bäcker", 9_00, "2026-06-13", Now); // three times as much, but only 6 € more
+
+        await Alerts.CheckAsync();
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("Ungewöhnliche Ausgabe", $"unusual:{big}"), (n.Title, n.Key));
+        Assert.Equal("95,00 € an REWE am 12. Juni, sonst meist um 30,00 €.", n.Body);
+        Assert.Equal("/transactions?q=REWE", n.Url);
+    }
+
+    [Fact]
+    public async Task A_large_first_payment_is_reported_and_old_or_small_ones_are_not()
+    {
+        await Seed();
+        await Add("Möbelhaus", 600_00, "2026-06-14", Now);
+        await Add("Elektromarkt", 400_00, "2026-06-14", Now);
+        // Booked weeks ago but fetched now (the first sync of two years): no news.
+        await Add("Autohaus", 5000_00, "2026-04-01", Now);
+        // Booked recently but fetched long ago (not new any more).
+        await Add("Juwelier", 900_00, "2026-06-10", Now.AddDays(-4));
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("Große Ausgabe", "600,00 € an Möbelhaus am 14. Juni, zum ersten Mal an diese Gegenpartei."), (n.Title, n.Body));
+    }
+
+    [Fact]
+    public async Task The_same_amount_twice_within_days_is_a_possible_duplicate()
+    {
+        await Seed();
+        var first = await Add("Zalando", 49_99, "2026-06-11", Now);
+        var second = await Add("Zalando", 49_99, "2026-06-12", Now);
+        await Add("Kiosk", 5_00, "2026-06-12", Now);
+        await Add("Kiosk", 5_00, "2026-06-12", Now); // small
+        await Add("Versand", 30_00, "2026-06-12", Now);
+        await Add("Versand", 30_00, "2026-06-12", Now, account: _other); // other account
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(($"duplicate:{first}:{second}", "Doppelte Abbuchung?"), (n.Key, n.Title));
+        Assert.Equal("2 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen.", n.Body);
+    }
+
+    [Fact]
+    public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
+    {
+        await Seed();
+        var food = await Budget("Lebensmittel", 100m);
+        await Add("REWE", 85_00, "2026-06-05", LongAgo, food);
+
+        await Alerts.CheckAsync();
+        await Add("REWE", 20_00, "2026-06-10", LongAgo, food);
+        await Alerts.CheckAsync();
+        await Alerts.CheckAsync();
+
+        Assert.Equal(["Budget überschritten: Lebensmittel", "Budget fast ausgeschöpft: Lebensmittel"],
+            (await Notifications()).Select(n => n.Title));
+        Assert.Equal("105,00 € von 100,00 € im Juni, 5,00 € darüber.", (await Notifications())[0].Body);
+    }
+
+    [Fact]
+    public async Task Jumping_straight_past_the_budget_sends_only_the_100_percent_warning()
+    {
+        await Seed();
+        var food = await Budget("Lebensmittel", 100m);
+        await Add("REWE", 120_00, "2026-06-05", LongAgo, food);
+
+        await Alerts.CheckAsync();
+        await Alerts.CheckAsync();
+
+        Assert.Equal(["Budget überschritten: Lebensmittel"], (await Notifications()).Select(n => n.Title));
+    }
+
+    [Fact]
+    public async Task A_new_higher_price_of_a_subscription_is_reported()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-02-05", "2026-03-05", "2026-04-05", "2026-05-05" }) await Add("Netflix", 12_99, d, LongAgo);
+        await Add("Netflix", 13_99, "2026-06-05", Now);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("Preiserhöhung", "Netflix kostet jetzt 13,99 € statt 12,99 €.", "/recurring"), (n.Title, n.Body, n.Url));
+    }
+
+    [Fact]
+    public async Task Switched_off_alerts_stay_quiet()
+    {
+        await Seed();
+        await using (var db = _server.Db())
+            foreach (var kind in Enum.GetValues<AlertKind>()) await AlertSettings.SetAsync(db, kind, on: false);
+        await Add("Möbelhaus", 600_00, "2026-06-14", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+        await using (var db = _server.Db())
+        {
+            await AlertSettings.SetAsync(db, AlertKind.Unusual, on: true);
+            Assert.Equal([AlertKind.Unusual], await AlertSettings.GetAsync(db));
+        }
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/settings"));
+        Assert.Contains("Warnungen", html);
+        Assert.Contains("Doppelte Abbuchungen", html);
+    }
+
+    [Fact]
+    public async Task Links_from_alerts_open_the_bookings_searched()
+    {
+        await Seed();
+        await Add("REWE", 1_00, "2026-06-10", LongAgo);
+        await Add("EDEKA", 2_00, "2026-06-11", LongAgo);
+
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/transactions?q=REWE"));
+
+        Assert.Contains("REWE", html);
+        Assert.DoesNotContain("EDEKA", html);
+    }
+
+    private async Task Seed()
+    {
+        await using var db = _server.Db();
+        _giro = new Account { IdentificationHash = "g", Currency = "EUR", Name = "Girokonto" };
+        _other = new Account { IdentificationHash = "o", Currency = "EUR", Name = "Pocket", Kind = AccountKind.Pocket };
+        db.Accounts.AddRange(_giro, _other);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<int> Budget(string category, decimal amount)
+    {
+        var categories = _server.Get<CategoryService>();
+        var c = (await categories.GetCategoriesAsync()).Single(x => x.Name == category);
+        return (await categories.SaveCategoryAsync(c.Id, c.Name, c.Description, amount)).Id;
+    }
+
+    private async Task<int> Add(string counterparty, long debitMinor, string date, DateTimeOffset imported, int? category = null, Account? account = null)
+    {
+        await using var db = _server.Db();
+        var t = new Transaction
+        {
+            AccountId = (account ?? _giro).Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = -debitMinor,
+            BookingDate = DateOnly.Parse(date), CounterpartyName = counterparty, ImportedAt = imported, UpdatedAt = imported,
+            CategoryId = category, CategorySource = category is null ? CategorySource.None : CategorySource.User,
+        };
+        db.Transactions.Add(t);
+        await db.SaveChangesAsync();
+        return t.Id;
+    }
+
+    private async Task<List<Notification>> Notifications() => await _server.Get<NotificationService>().GetLatestAsync(50);
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}
+
+public sealed class AlertWorkerTests
+{
+    [Fact]
+    public async Task Worker_checks_the_alerts_after_a_sync()
+    {
+        var bank = new FakeBank();
+        bank.Transactions["uid-1"] =
+        [
+            FakeBank.Debit("r1", "30.00", "2026-03-02", "REWE"), FakeBank.Debit("r2", "31.00", "2026-04-02", "REWE"),
+            FakeBank.Debit("r3", "29.00", "2026-05-02", "REWE"), FakeBank.Debit("r4", "120.00", "2026-06-12", "REWE"),
+        ];
+        var settings = new Dictionary<string, string>(BankConnectionTests.Configured) { ["FinanceManager:Sync:Enabled"] = "true" };
+        await using var server = new TestServer(services: s => s.Replace(ServiceDescriptor.Singleton<IEnableBankingApi>(bank)), settings: settings);
+        var http = server.CreateClient(new() { AllowAutoRedirect = false });
+
+        await server.Get<BankConnectionService>().StartAsync("https://x/bank/callback");
+        await http.GetAsync($"/bank/callback?code=c&state={bank.Authorizations[0].State}");
+
+        for (var i = 0; i < 100; i++)
+        {
+            await using var db = server.Db();
+            if (await db.Notifications.AnyAsync(n => n.Title == "Ungewöhnliche Ausgabe")) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("No alert after the sync");
+    }
+}
