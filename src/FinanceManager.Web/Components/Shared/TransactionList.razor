@@ -17,13 +17,27 @@ else
                 <MudListItem T="string">
                     <div class="fm-transaction">
                         <div class="fm-transaction-text">
-                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@(t.CounterpartyName ?? t.BankTransactionCode ?? "Unbekannt")</MudText>
-                            @if (!string.IsNullOrEmpty(t.RemittanceInformation))
+                            @if (t.TransferAccount is { } other)
                             {
-                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@t.RemittanceInformation</MudText>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudIcon Icon="@Icons.Material.Outlined.SwapHoriz" Size="Size.Small" Class="mud-text-secondary" />
+                                    <MudText Typo="Typo.body1" Class="fm-ellipsis">Umbuchung @(t.AmountMinor < 0 ? "→" : "←") @other.Label</MudText>
+                                </MudStack>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@(t.CounterpartyName ?? t.BankTransactionCode ?? "Unbekannt")</MudText>
+                            }
+                            @{
+                                var details = string.Join(" · ", new[] { ShowAccount ? t.Account?.Label : null, t.RemittanceInformation }
+                                    .Where(s => !string.IsNullOrEmpty(s)));
+                            }
+                            @if (details.Length > 0)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@details</MudText>
                             }
                         </div>
-                        <MudText Typo="Typo.body1" Class="@(t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in")">@Format.SignedMoney(t.Amount, t.Currency)</MudText>
+                        <MudText Typo="Typo.body1" Class="@AmountClass(t)">@Format.SignedMoney(t.Amount, t.Currency)</MudText>
                     </div>
                 </MudListItem>
             }
@@ -34,4 +48,10 @@ else
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<Transaction> Transactions { get; set; } = [];
     [Parameter] public string Empty { get; set; } = "Keine Buchungen.";
+
+    /// <summary>Names each transaction's account (when there are several).</summary>
+    [Parameter] public bool ShowAccount { get; set; }
+
+    private static string AmountClass(Transaction t) =>
+        t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in";
 }

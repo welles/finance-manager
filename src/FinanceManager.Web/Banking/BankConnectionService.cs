@@ -128,6 +128,10 @@ public sealed class BankConnectionService(
             account.Iban = a.AccountId?.Iban ?? account.Iban;
             account.Name = a.Name ?? a.Product ?? account.Name;
             account.Currency = a.Currency ?? account.Currency;
+            account.CashAccountType = a.CashAccountType ?? account.CashAccountType;
+            account.Product = a.Product ?? account.Product;
+            account.AccountNumber = a.AccountId?.Other?.Identification ?? account.AccountNumber;
+            if (!account.KindChosen) account.Kind = Account.GuessKind(account.CashAccountType, account.Product, account.Name);
         }
         await db.SaveChangesAsync(ct);
         log.LogInformation("Connected {Aspsp} with {Count} accounts at {Now}", connection.AspspName, session.Accounts.Count, now);

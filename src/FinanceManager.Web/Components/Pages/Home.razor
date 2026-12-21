@@ -1,5 +1,6 @@
 @page "/"
 @using FinanceManager.Web.Banking
+@using FinanceManager.Web.Data
 @using FinanceManager.Web.Services
 @inject TransactionQueries Queries
 @inject SyncService SyncService
@@ -24,19 +25,36 @@ else if (!_overview.Connected && _overview.Accounts.Count == 0)
 else
 {
     <MudGrid Spacing="3">
+        @if (_overview.Accounts.Count > 1 && _overview.Total is { } total)
+        {
+            <MudItem xs="12">
+                <MudPaper Class="pa-4" Elevation="0" Outlined="true">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Gesamt</MudText>
+                    <MudText Typo="Typo.h4" Class="fm-figure">@Format.Money(total)</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@_overview.Accounts.Count Konten</MudText>
+                </MudPaper>
+            </MudItem>
+        }
         @foreach (var account in _overview.Accounts)
         {
             <MudItem xs="12" sm="6" md="4">
-                <MudPaper Class="pa-4" Elevation="0" Outlined="true">
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@(account.Name ?? "Kontostand")</MudText>
+                <MudPaper Class="@("pa-4" + (account.Kind == AccountKind.Savings ? " fm-savings" : ""))" Elevation="0" Outlined="true">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                        <MudIcon Icon="@Format.KindIcon(account.Kind)" Size="Size.Small" Class="mud-text-secondary" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@account.Label</MudText>
+                        @if (account.Kind == AccountKind.Savings)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Tertiary" Variant="Variant.Outlined" Class="ma-0 ml-1">Tagesgeld</MudChip>
+                        }
+                    </MudStack>
                     <MudText Typo="Typo.h4" Class="fm-figure">@(account.Balance is { } b ? Format.Money(b, account.Currency) : "–")</MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@Format.Iban(account.Iban)</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@(account.Iban is { } iban ? Format.Iban(iban) : Format.Kind(account.Kind))</MudText>
                 </MudPaper>
             </MudItem>
         }
         <MudItem xs="12" sm="6" md="4">
             <MudPaper Class="pa-4" Elevation="0" Outlined="true">
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Format.German.DateTimeFormat.GetMonthName(Today.Month)</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Format.German.DateTimeFormat.GetMonthName(Today.Month) · ohne Umbuchungen</MudText>
                 <MudText Typo="Typo.h4" Class="fm-figure">@Format.SignedMoney(_overview.Month.Net)</MudText>
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">
                     Einnahmen @Format.Money(_overview.Month.Income) · Ausgaben @Format.Money(-_overview.Month.Expenses)
@@ -51,7 +69,7 @@ else
             <MudSpacer />
             <MudButton Href="/transactions" Variant="Variant.Text" Color="Color.Primary">Alle</MudButton>
         </MudStack>
-        <TransactionList Transactions="_overview.Latest" Empty="Noch keine Buchungen abgerufen." />
+        <TransactionList Transactions="_overview.Latest" Empty="Noch keine Buchungen abgerufen." ShowAccount="@(_overview.Accounts.Count > 1)" />
     </MudPaper>
     @if (_overview.LastSyncAt is { } last)
     {

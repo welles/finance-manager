@@ -3,6 +3,7 @@
 @using FinanceManager.Web.Data
 @using FinanceManager.Web.Services
 @inject TransactionQueries Queries
+@inject AccountService Accounts
 @inject SyncService SyncService
 @implements IDisposable
 
@@ -10,13 +11,26 @@
 
 <MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Buchungen</MudText>
 
-<MudTextField T="string" Value="_search" ValueChanged="Search" DebounceInterval="300" Immediate="true"
-              Placeholder="Empfänger oder Zweck suchen" Adornment="Adornment.Start"
-              AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
-              Clearable="true" Class="mb-3" />
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+    <MudTextField T="string" Value="_search" ValueChanged="Search" DebounceInterval="300" Immediate="true"
+                  Placeholder="Empfänger oder Zweck suchen" Adornment="Adornment.Start"
+                  AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  Clearable="true" Class="flex-grow-1" Style="min-width: 220px" />
+    @if (_accounts.Count > 1)
+    {
+        <MudSelect T="int?" Value="_accountId" ValueChanged="FilterAccount" Variant="Variant.Outlined" Margin="Margin.Dense"
+                   Dense="true" Style="min-width: 180px; max-width: 260px" aria-label="Konto">
+            <MudSelectItem T="int?" Value="null">Alle Konten</MudSelectItem>
+            @foreach (var account in _accounts)
+            {
+                <MudSelectItem T="int?" Value="account.Id">@account.Label</MudSelectItem>
+            }
+        </MudSelect>
+    }
+</MudStack>
 
 <MudPaper Elevation="0" Outlined="true">
-    <TransactionList Transactions="_transactions" Empty="@(string.IsNullOrWhiteSpace(_search) ? "Noch keine Buchungen abgerufen." : "Nichts gefunden.")" />
+    <TransactionList Transactions="_transactions" ShowAccount="@(_accounts.Count > 1 && _accountId is null)" Empty="@(string.IsNullOrWhiteSpace(_search) ? "Noch keine Buchungen abgerufen." : "Nichts gefunden.")" />
 </MudPaper>
 @if (_hasMore)
 {
@@ -30,9 +44,12 @@
     private readonly List<Transaction> _transactions = [];
     private string? _search;
     private bool _hasMore;
+    private List<Account> _accounts = [];
+    private int? _accountId;
 
     protected override async Task OnInitializedAsync()
     {
+        _accounts = await Accounts.GetAccountsAsync();
         await Reload();
         SyncService.Completed += OnSyncCompleted;
     }
@@ -43,9 +60,15 @@
         await Reload();
     }
 
+    private async Task FilterAccount(int? accountId)
+    {
+        _accountId = accountId;
+        await Reload();
+    }
+
     private async Task Reload()
     {
-        var page = await Queries.SearchAsync(_search, 0, PageSize + 1);
+        var page = await Queries.SearchAsync(_search, 0, PageSize + 1, _accountId);
         _transactions.Clear();
         _transactions.AddRange(page.Take(PageSize));
         _hasMore = page.Count > PageSize;
@@ -53,7 +76,7 @@
 
     private async Task LoadMore()
     {
-        var page = await Queries.SearchAsync(_search, _transactions.Count, PageSize + 1);
+        var page = await Queries.SearchAsync(_search, _transactions.Count, PageSize + 1, _accountId);
         _transactions.AddRange(page.Take(PageSize));
         _hasMore = page.Count > PageSize;
     }

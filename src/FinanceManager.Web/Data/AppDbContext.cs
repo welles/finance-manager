@@ -37,6 +37,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(a => a.IdentificationHash).IsUnique();
             e.HasOne(a => a.Connection).WithMany(c => c.Accounts).OnDelete(DeleteBehavior.SetNull);
             e.Ignore(a => a.Balance);
+            e.Ignore(a => a.Label);
+            e.Ignore(a => a.OwnIban);
+            e.Property(a => a.DisplayName).HasMaxLength(100);
         });
         model.Entity<Transaction>(e =>
         {
@@ -44,6 +47,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(t => new { t.AccountId, t.ExternalId }).IsUnique();
             e.HasIndex(t => t.BookingDate);
             e.HasOne(t => t.Account).WithMany(a => a.Transactions).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(t => t.TransferAccount).WithMany().HasForeignKey(t => t.TransferAccountId).OnDelete(DeleteBehavior.SetNull);
             e.Ignore(t => t.Amount);
         });
         model.Entity<PushSubscription>(e =>

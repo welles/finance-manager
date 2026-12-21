@@ -64,3 +64,14 @@ html, body {
 .fm-unread {
   border-left: 3px solid var(--mud-palette-primary);
 }
+
+/* Tagesgeld: set apart from the accounts for everyday money */
+.fm-savings {
+  border-color: var(--mud-palette-tertiary) !important;
+  background: color-mix(in srgb, var(--mud-palette-tertiary) 6%, transparent) !important;
+}
+
+/* Transfers between own accounts: neither income nor expense */
+.fm-amount-transfer {
+  color: var(--mud-palette-text-secondary);
+}

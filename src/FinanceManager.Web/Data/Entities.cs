@@ -58,9 +58,50 @@ public sealed class Account
     public string? BalanceType { get; set; }
     public DateTimeOffset? BalanceAt { get; set; }
 
+    /// <summary>The user's name for the account (e.g. "Urlaub" for a pocket); wins over the bank's.</summary>
+    public string? DisplayName { get; set; }
+
+    public AccountKind Kind { get; set; }
+
+    /// <summary>The user chose <see cref="Kind"/>: a new connection does not guess it again.</summary>
+    public bool KindChosen { get; set; }
+
+    /// <summary>As the bank states them: ISO 20022 cash account type (<c>CACC</c>, <c>SVGS</c>, ...) and product.</summary>
+    public string? CashAccountType { get; set; }
+    public string? Product { get; set; }
+
+    /// <summary>Identification other than an IBAN (account number), for accounts the bank gives without one.</summary>
+    public string? AccountNumber { get; set; }
+
+    /// <summary>IBAN the user entered for an account the bank gives without one; used to recognise transfers.</summary>
+    public string? ManualIban { get; set; }
+
     public List<Transaction> Transactions { get; set; } = [];
 
     public decimal? Balance => BalanceMinor / 100m;
+
+    public string Label => DisplayName ?? Name ?? Product ?? "Konto";
+
+    /// <summary>The account's IBAN, from the bank or else the user.</summary>
+    public string? OwnIban => Iban ?? ManualIban;
+
+    /// <summary>A first guess from what the bank says; the user can change it.</summary>
+    public static AccountKind GuessKind(string? cashAccountType, string? product, string? name)
+    {
+        var text = $"{product} {name}";
+        if (cashAccountType == "SVGS" || text.Contains("Tagesgeld", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("Spar", StringComparison.OrdinalIgnoreCase)) return AccountKind.Savings;
+        return text.Contains("Pocket", StringComparison.OrdinalIgnoreCase) ? AccountKind.Pocket : AccountKind.Checking;
+    }
+}
+
+public enum AccountKind
+{
+    Checking,
+    Pocket,
+
+    /// <summary>Tagesgeld: savings, set apart in the overview.</summary>
+    Savings,
 }
 
 public sealed class Transaction
@@ -93,6 +134,11 @@ public sealed class Transaction
 
     public DateTimeOffset ImportedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>Set when this is a transfer between own accounts: the other account. Transfers are neither income
+    /// nor expenses (see <see cref="Services.TransferDetector"/>).</summary>
+    public int? TransferAccountId { get; set; }
+    public Account? TransferAccount { get; set; }
 
     public decimal Amount => AmountMinor / 100m;
 }

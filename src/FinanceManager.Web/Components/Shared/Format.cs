@@ -16,6 +16,20 @@ internal static class Format
         : date == today.AddDays(-1) ? "Gestern"
         : date.ToString(date.Year == today.Year ? "dddd, d. MMMM" : "dddd, d. MMMM yyyy", German);
 
+    public static string Kind(Data.AccountKind kind) => kind switch
+    {
+        Data.AccountKind.Pocket => "Pocket",
+        Data.AccountKind.Savings => "Tagesgeld",
+        _ => "Girokonto",
+    };
+
+    public static string KindIcon(Data.AccountKind kind) => kind switch
+    {
+        Data.AccountKind.Pocket => MudBlazor.Icons.Material.Outlined.Wallet,
+        Data.AccountKind.Savings => MudBlazor.Icons.Material.Outlined.Savings,
+        _ => MudBlazor.Icons.Material.Outlined.AccountBalance,
+    };
+
     public static string Iban(string? iban) =>
         string.IsNullOrEmpty(iban) ? "" : string.Join(' ', iban.Chunk(4).Select(c => new string(c)));
 }
