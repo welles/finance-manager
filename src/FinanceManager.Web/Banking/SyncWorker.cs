@@ -25,8 +25,9 @@ public sealed class SyncWorker(
         if (!options.Value.Enabled) return;
         while (!stoppingToken.IsCancellationRequested)
         {
-            await CategorizeAsync(stoppingToken);
+            // Reminders first: they are quick, sorting the history with Claude may take minutes.
             await CheckRemindersAsync(stoppingToken);
+            await CategorizeAsync(stoppingToken);
             var delay = await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
@@ -48,18 +49,27 @@ public sealed class SyncWorker(
         }
     }
 
-    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run.</summary>
-    private async Task CategorizeAsync(CancellationToken ct)
+    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run. Bounded in time,
+    /// so a hanging request does not hold up the next sync; what is left is sorted after it.</summary>
+    private async Task CategorizeAsync(CancellationToken stoppingToken)
     {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        limit.CancelAfter(CategorizeTimeLimit);
         try
         {
-            await categorizer.RunAsync(ct);
+            await categorizer.RunAsync(limit.Token);
+        }
+        catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+        {
+            log.LogWarning("Categorising took longer than {Limit}; the rest follows after the next sync", CategorizeTimeLimit);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             log.LogError(e, "Categorising failed");
         }
     }
+
+    private static readonly TimeSpan CategorizeTimeLimit = TimeSpan.FromMinutes(15);
 
     private async Task CheckRemindersAsync(CancellationToken ct)
     {
