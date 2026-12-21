@@ -17,7 +17,7 @@
             @foreach (var s in shown)
             {
                 <div class="fm-row" tabindex="0"
-                     data-tip="@($"{Format.Money(s.Amount)}\n{s.Name}\nØ der 3 Monate davor: {Format.Money(s.Average)}")">
+                     data-tip="@($"{Format.Money(s.Amount)}\n{s.Name}\n{(s.Average is { } avg ? $"Ø der Monate davor: {Format.Money(avg)}" : "Noch kein Vergleich mit Vormonaten")}")">
                     <span class="fm-row-name">@s.Name</span>
                     <div class="fm-row-bar"><div class="fm-bar" style="width: @ChartMath.Pct(s.Amount / max * 100)"></div></div>
                     <span class="fm-row-figure">@Format.Money(s.Amount)</span>
@@ -27,11 +27,11 @@
         <details>
             <summary>Als Tabelle</summary>
             <table>
-                <thead><tr><th>Kategorie</th><th>Ausgaben</th><th>Ø 3 Monate davor</th></tr></thead>
+                <thead><tr><th>Kategorie</th><th>Ausgaben</th><th>Ø Monate davor</th></tr></thead>
                 <tbody>
                     @foreach (var s in shown)
                     {
-                        <tr><td>@s.Name</td><td>@Format.Money(s.Amount)</td><td>@Format.Money(s.Average)</td></tr>
+                        <tr><td>@s.Name</td><td>@Format.Money(s.Amount)</td><td>@(s.Average is { } avg ? Format.Money(avg) : "–")</td></tr>
                     }
                 </tbody>
             </table>

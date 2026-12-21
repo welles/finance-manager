@@ -12,8 +12,8 @@ public sealed record MonthFigures(DateOnly Month, decimal Income, decimal Expens
 }
 
 /// <summary>What went out in a category in the month (refunds subtracted), with its budget and the average of the
-/// three months before.</summary>
-public sealed record CategorySpending(int? CategoryId, string Name, decimal Amount, decimal? Budget, decimal Average);
+/// months before (up to three, as far as there is history; none without any).</summary>
+public sealed record CategorySpending(int? CategoryId, string Name, decimal Amount, decimal? Budget, decimal? Average);
 
 public sealed record Dashboard(
     DateOnly Month,
@@ -22,7 +22,8 @@ public sealed record Dashboard(
     MonthFigures Previous,
     IReadOnlyList<BalancePoint> Balance,
     IReadOnlyList<MonthFigures> Months,
-    IReadOnlyList<CategorySpending> Spending)
+    IReadOnlyList<CategorySpending> Spending,
+    int AccountsInTotal)
 {
     public IEnumerable<CategorySpending> Budgets => Spending.Where(s => s.Budget is > 0);
 }
@@ -58,6 +59,12 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
         }
         var months = Enumerable.Range(0, MonthsShown).Select(i => Figures(first.AddMonths(i))).ToList();
 
+        // The average covers only months with history: from the month of the first booking on.
+        var firstBooking = await db.Transactions.Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
+        var historyMonths = firstBooking is { } fb
+            ? Enumerable.Range(1, AverageMonths).Count(i => month.AddMonths(-i) >= new DateOnly(fb.Year, fb.Month, 1))
+            : 0;
+
         // Spending per category: net of refunds; only what went out on balance.
         var categories = await db.Categories.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
         // Without a category, credits are income (salary) rather than refunds: only debits count there.
@@ -69,26 +76,26 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
                 id is { } c && categories.TryGetValue(c, out var category) ? category.Name : "Ohne Kategorie",
                 Spent(id, month, end) / 100m,
                 id is { } b && categories.TryGetValue(b, out var withBudget) ? withBudget.Budget : null,
-                Spent(id, month.AddMonths(-AverageMonths), month) / 100m / AverageMonths))
+                historyMonths == 0 ? null : Spent(id, month.AddMonths(-historyMonths), month) / 100m / historyMonths))
             .Where(s => s.Amount > 0 || s.Budget is not null)
             .ToList();
         // Budgets of categories without bookings in the window.
         spending.AddRange(categories.Values.Where(c => c.Budget is not null && spending.All(s => s.CategoryId != c.Id))
-            .Select(c => new CategorySpending(c.Id, c.Name, 0, c.Budget, 0)));
+            .Select(c => new CategorySpending(c.Id, c.Name, 0, c.Budget, historyMonths == 0 ? null : 0)));
         spending = spending.OrderByDescending(s => s.Amount).ThenBy(s => s.Name).ToList();
 
-        var (total, balance) = await BalanceAsync(db, first, end.AddDays(-1) < today ? end.AddDays(-1) : today, ct);
-        return new Dashboard(month, total, months[^1], Figures(month.AddMonths(-1)), balance, months, spending);
+        var (total, counted, balance) = await BalanceAsync(db, first, end.AddDays(-1) < today ? end.AddDays(-1) : today, ct);
+        return new Dashboard(month, total, months[^1], Figures(month.AddMonths(-1)), balance, months, spending, counted);
     }
 
     /// <summary>The sum of today's balances (accounts in euros that have one) and, per day from <paramref name="from"/>
     /// to <paramref name="to"/>, the balance at the end of that day: today's minus the bookings after it.</summary>
-    private static async Task<(decimal? Total, List<BalancePoint> Points)> BalanceAsync(AppDbContext db, DateOnly from, DateOnly to,
+    private static async Task<(decimal? Total, int Accounts, List<BalancePoint> Points)> BalanceAsync(AppDbContext db, DateOnly from, DateOnly to,
         CancellationToken ct)
     {
         var accounts = await db.Accounts.AsNoTracking().Where(a => a.BalanceMinor != null && a.Currency == "EUR")
             .Select(a => new { a.Id, a.BalanceMinor }).ToListAsync(ct);
-        if (accounts.Count == 0) return (null, []);
+        if (accounts.Count == 0) return (null, 0, []);
         var total = accounts.Sum(a => a.BalanceMinor!.Value);
         var ids = accounts.Select(a => a.Id).ToList();
         // Booked only: today's balance may or may not include pending ones, booked ones it surely does.
@@ -111,6 +118,6 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
             running -= byDay.GetValueOrDefault(day);
         }
         points.Reverse();
-        return (total / 100m, points);
+        return (total / 100m, accounts.Count, points);
     }
 }

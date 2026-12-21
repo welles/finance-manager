@@ -46,7 +46,7 @@ else
                 <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%">
                     <div class="fm-tile-label">Gesamt heute</div>
                     <div class="fm-tile-value fm-tile-hero">@(d.Total is { } total ? Format.Money(total) : "–")</div>
-                    <div class="fm-tile-delta">@_overview.Accounts.Count @(_overview.Accounts.Count == 1 ? "Konto" : "Konten")</div>
+                    <div class="fm-tile-delta">@d.AccountsInTotal @(d.AccountsInTotal == 1 ? "Konto" : "Konten")</div>
                 </MudPaper>
             </MudItem>
             <MudItem xs="12" md="8">
