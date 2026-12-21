@@ -37,7 +37,14 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var accounts = await db.Accounts.AsNoTracking().ToListAsync(ct);
-            var transactions = await db.Transactions.AsNoTracking().ToListAsync(ct);
+            // Only the columns the rules need, not the raw JSON of every booking.
+            var transactions = await db.Transactions.AsNoTracking()
+                .Select(t => new Transaction
+                {
+                    Id = t.Id, AccountId = t.AccountId, ExternalId = t.ExternalId, AmountMinor = t.AmountMinor, Currency = t.Currency,
+                    BookingDate = t.BookingDate, CounterpartyIban = t.CounterpartyIban, TransferAccountId = t.TransferAccountId,
+                })
+                .ToListAsync(ct);
             var links = Assign(accounts, transactions);
             var changes = transactions.Where(t => t.TransferAccountId != links.GetValueOrDefault(t.Id)).ToList();
             if (changes.Count == 0) return 0;
@@ -92,7 +99,7 @@ public sealed class TransferDetector(IDbContextFactory<AppDbContext> dbFactory, 
             : side.CounterpartyIban is null || accountById[partner].OwnIban is null;
 
         var taken = new HashSet<int>();
-        foreach (var group in transactions.Where(t => t.AmountMinor != 0).GroupBy(t => Math.Abs(t.AmountMinor)))
+        foreach (var group in transactions.Where(t => t.AmountMinor != 0).GroupBy(t => (t.Currency, Math.Abs(t.AmountMinor))))
         {
             var debits = group.Where(t => t.AmountMinor < 0).ToList();
             var credits = group.Where(t => t.AmountMinor > 0).ToList();

@@ -26,6 +26,10 @@ public sealed class AccountService(IDbContextFactory<AppDbContext> dbFactory, Tr
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             var account = await db.Accounts.SingleAsync(a => a.Id == id, ct);
+            // Another account's IBAN would make the two indistinguishable for the transfer detection.
+            if (iban is not null && account.Iban is null
+                && await db.Accounts.AnyAsync(a => a.Id != id && (a.Iban == iban || a.ManualIban == iban), ct))
+                throw new ArgumentException("Diese IBAN gehört schon zu einem anderen Konto.", nameof(manualIban));
             account.DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
             account.KindChosen |= account.Kind != kind;
             account.Kind = kind;
