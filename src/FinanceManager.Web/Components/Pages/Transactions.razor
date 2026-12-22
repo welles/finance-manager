@@ -62,8 +62,20 @@
     private List<Category> _categories = [];
     private int? _categoryId;
 
+    private string? _appliedQuery;
+
+    /// <summary>Also when a link with another query opens while the page is already shown.</summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Query == _appliedQuery) return;
+        _appliedQuery = Query;
+        _search = Query;
+        await Reload();
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        _appliedQuery = Query;
         _search = Query;
         _accounts = await Accounts.GetAccountsAsync();
         _categories = await Categories.GetCategoriesAsync();

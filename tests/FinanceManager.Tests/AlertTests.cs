@@ -147,6 +147,48 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_yearly_payment_370_days_later_is_no_first_payment()
+    {
+        await Seed();
+        await Add("Versicherung AG", 600_00, "2025-06-09", LongAgo); // 370 days before, inside the loaded history
+        await Add("Versicherung AG", 600_00, "2026-06-14", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task A_chain_of_equal_debits_is_one_group()
+    {
+        await Seed();
+        var first = await Add("Zalando", 49_99, "2026-06-04", Now);
+        await Add("Zalando", 49_99, "2026-06-06", Now);
+        await Add("Zalando", 49_99, "2026-06-09", Now); // 5 days after the first, 3 after the second
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(($"duplicate:{first}", "3 × 49,99 € an Zalando am 4. Juni, 6. Juni und 9. Juni. Bitte prüfen."), (n.Key, n.Body));
+    }
+
+    [Fact]
+    public async Task Links_for_counterparties_known_only_by_iban_find_their_bookings()
+    {
+        await Seed();
+        await Add(null, 600_00, "2026-06-14", Now, iban: "DE89370400440532013000");
+        await Add("EDEKA", 2_00, "2026-06-11", LongAgo);
+        await Alerts.CheckAsync();
+
+        var url = Assert.Single(await Notifications()).Url!;
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync(url));
+
+        Assert.Equal("/transactions?q=DE89370400440532013000", url);
+        Assert.Contains("-600,00 €", html);
+        Assert.DoesNotContain("EDEKA", html);
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();
