@@ -75,6 +75,24 @@ public sealed class StartDateTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_month_it_cuts_into_is_shown_but_not_compared_with()
+    {
+        await Seed();
+        await Add("Mitte", -30_00, "2026-04-25");
+        await Add("Mai", -40_00, "2026-05-10");
+        await Add("Neu", -20_00, "2026-06-10");
+        await Service.SetAsync(new DateOnly(2026, 4, 20));
+
+        var may = await _server.Get<DashboardQueries>().GetAsync(new DateOnly(2026, 5, 1));
+        Assert.Equal((April, -30m), (may.Months[0].Month, may.Months[0].Expenses));
+        Assert.False(may.HasPrevious);
+        Assert.Null(may.Spending.Single().Average);
+        var june = await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2026, 6, 1));
+        Assert.Equal([new DateOnly(2026, 5, 1)], june.MonthsBefore.Select(m => m.Month));
+        Assert.Equal(40m, june.Categories.Single().Average);
+    }
+
+    [Fact]
     public async Task Claude_sorts_only_bookings_from_the_start_date_on()
     {
         await Seed();
