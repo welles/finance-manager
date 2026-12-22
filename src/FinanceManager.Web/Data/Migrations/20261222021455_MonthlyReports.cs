@@ -20,7 +20,9 @@ namespace FinanceManager.Web.Data.Migrations
                     Month = table.Column<DateOnly>(type: "TEXT", nullable: false),
                     CreatedAt = table.Column<long>(type: "INTEGER", nullable: false),
                     Headline = table.Column<string>(type: "TEXT", maxLength: 300, nullable: true),
-                    Summary = table.Column<string>(type: "TEXT", nullable: true)
+                    Summary = table.Column<string>(type: "TEXT", nullable: true),
+                    Complete = table.Column<bool>(type: "INTEGER", nullable: false),
+                    Announced = table.Column<bool>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {

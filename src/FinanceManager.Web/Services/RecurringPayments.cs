@@ -23,7 +23,8 @@ public sealed record RecurringPayment(
     DateOnly NextDate,
     int Count,
     decimal? PreviousAmount,
-    string? Counterparty = null)
+    string? Counterparty = null,
+    DateOnly? PriceSince = null)
 {
     /// <summary>What it costs a year at the last amount.</summary>
     public decimal YearlyCost => LastAmount * Interval switch
@@ -118,8 +119,9 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         // Ended: the next payment is overdue by more than half an interval.
         if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
         var label = stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
+        var price = PriceBefore(stream, match.Days);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
-            PriceBefore(stream, match.Days) is { } before ? -before / 100m : null, CounterpartyKey.For(last));
+            price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since);
     }
 
     private static bool Fits((Interval Interval, int Days, int Tolerance) i, int count, List<int> gaps, int? minimum)
@@ -136,7 +138,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
 
     /// <summary>The amount before a recent price change: the new amount started within the last two intervals, and
     /// the two payments before it were equal (a stable price, not a bill that varies every time).</summary>
-    private static long? PriceBefore(List<Transaction> stream, int intervalDays)
+    private static (long Amount, DateOnly Since)? PriceBefore(List<Transaction> stream, int intervalDays)
     {
         var last = stream[^1];
         var start = stream.Count - 1;
@@ -144,7 +146,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         if (start < 2) return null;
         if (last.BookingDate.DayNumber - stream[start].BookingDate.DayNumber > 2 * intervalDays) return null;
         var (before, earlier) = (stream[start - 1].AmountMinor, stream[start - 2].AmountMinor);
-        return before == earlier ? before : null;
+        return before == earlier ? (before, stream[start].BookingDate) : null;
     }
 
     private static bool Similar(long a, long b)

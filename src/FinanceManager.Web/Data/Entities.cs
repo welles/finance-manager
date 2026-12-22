@@ -280,4 +280,11 @@ public sealed class MonthlyReport
 
     /// <summary>Claude's summary, paragraphs separated by blank lines; null without Claude.</summary>
     public string? Summary { get; set; }
+
+    /// <summary>Written with all of the month's bookings: by the worker after the report day's sync, or for an older
+    /// month. A report on the month just past written by hand before is written again.</summary>
+    public bool Complete { get; set; }
+
+    /// <summary>The push for it went out, or was switched off when it was due; not sent later.</summary>
+    public bool Announced { get; set; }
 }

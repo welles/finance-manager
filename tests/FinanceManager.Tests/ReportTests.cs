@@ -14,12 +14,22 @@ public sealed class FakeReportWriter : IReportWriter
     public Exception? FailWith { get; set; }
     public List<ReportFacts> Requests { get; } = [];
 
-    public Task<ReportText> WriteAsync(ReportFacts facts, CancellationToken ct)
+    /// <summary>Requests never answer (until cancelled), as a hanging API would.</summary>
+    public bool Hang { get; set; }
+
+    public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<ReportText> WriteAsync(ReportFacts facts, CancellationToken ct)
     {
         Requests.Add(facts);
+        if (Hang)
+        {
+            Hanging.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        }
         if (FailWith is not null) throw FailWith;
-        return Task.FromResult(new ReportText($"Im {facts.Month.ToString("MMMM", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))} mehr ausgegeben als eingenommen.",
-            ["Erster Absatz.", "Zweiter Absatz."]));
+        return new ReportText($"Im {facts.Month.ToString("MMMM", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))} mehr ausgegeben als eingenommen.",
+            ["Erster Absatz.", "Zweiter Absatz."]);
     }
 }
 
@@ -80,7 +90,7 @@ public sealed class ReportTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task No_report_before_a_sync_on_the_third_or_later()
+    public async Task No_report_before_a_sync_on_the_third_or_later_also_when_written_by_hand_on_the_third()
     {
         await Seed(lastSync: new DateTimeOffset(2026, 7, 2, 21, 0, 0, TimeSpan.Zero)); // late on the 2nd
         await Add("REWE", -50_00, "2026-06-30", "Lebensmittel");
@@ -88,10 +98,17 @@ public sealed class ReportTests : IAsyncDisposable
         await Reports.CheckAsync();
         Assert.Empty(_writer.Requests);
 
+        // By hand on the 3rd, before that day's sync: no push for it, and written again once the sync is in.
+        Assert.NotNull(await Reports.RewriteAsync(June));
+        await Reports.CheckAsync();
+        Assert.Single(_writer.Requests);
+        Assert.Empty(await Notifications());
+
         await using (var db = _server.Db())
             await db.Connections.ExecuteUpdateAsync(s => s.SetProperty(c => c.LastSyncAt, Now));
         await Reports.CheckAsync();
-        Assert.Single(_writer.Requests);
+        Assert.Equal(2, _writer.Requests.Count);
+        Assert.Single(await Notifications());
     }
 
     [Fact]
@@ -187,7 +204,7 @@ public sealed class ReportTests : IAsyncDisposable
         await Add("REWE", -50_00, "2026-06-10", "Lebensmittel");
         await using (var db = _server.Db())
         {
-            db.Reports.Add(new MonthlyReport { Month = June, CreatedAt = Now, Headline = "Ruhiger Juni.", Summary = "Text." });
+            db.Reports.Add(new MonthlyReport { Month = June, CreatedAt = Now, Complete = true, Headline = "Ruhiger Juni.", Summary = "Text." });
             await db.SaveChangesAsync();
         }
 
@@ -209,6 +226,8 @@ public sealed class ReportTests : IAsyncDisposable
 
         Assert.Equal(new PriceChange("Netflix", 12.99m, 13.99m), Assert.Single(facts.PriceIncreases));
         Assert.Empty((await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2026, 5, 1))).PriceIncreases);
+        // The next payment at the new price is no news in the following report.
+        Assert.Empty((await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2026, 7, 1))).PriceIncreases);
     }
 
     [Fact]
@@ -237,6 +256,11 @@ public sealed class ReportTests : IAsyncDisposable
         await Reports.CheckAsync();
 
         Assert.Single(await _server.Db().Reports.ToListAsync());
+        Assert.Empty(await Notifications());
+
+        // Switched on later: no news weeks after.
+        await using (var db = _server.Db()) await AlertSettings.SetAsync(db, AlertKind.MonthlyReport, on: true);
+        await Reports.CheckAsync();
         Assert.Empty(await Notifications());
     }
 
@@ -325,4 +349,35 @@ public sealed class ReportTests : IAsyncDisposable
     private async Task<List<Notification>> Notifications() => await _server.Get<NotificationService>().GetLatestAsync(50);
 
     public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}
+
+public sealed class ReportWorkerTests
+{
+    [Fact]
+    public async Task A_requested_sync_does_not_wait_for_a_hanging_report()
+    {
+        var bank = new FakeBank();
+        // A booking in May: on 15 June the report on May is due after the first sync.
+        bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-05-10", "REWE")];
+        var writer = new FakeReportWriter { Hang = true };
+        var settings = new Dictionary<string, string>(BankConnectionTests.Configured) { ["FinanceManager:Sync:Enabled"] = "true" };
+        await using var server = new TestServer(services: s =>
+        {
+            s.Replace(ServiceDescriptor.Singleton<FinanceManager.Web.Banking.IEnableBankingApi>(bank));
+            s.Replace(ServiceDescriptor.Singleton<IReportWriter>(writer));
+        }, settings: settings);
+        var http = server.CreateClient(new() { AllowAutoRedirect = false });
+        await server.Get<FinanceManager.Web.Banking.BankConnectionService>().StartAsync("https://x/bank/callback");
+        await http.GetAsync($"/bank/callback?code=c&state={bank.Authorizations[0].State}");
+
+        await writer.Hanging.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        server.Get<FinanceManager.Web.Banking.ISyncTrigger>().Request();
+
+        for (var i = 0; i < 100; i++)
+        {
+            if (bank.TransactionRequests.Count >= 2) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("The requested sync waited for the report");
+    }
 }
