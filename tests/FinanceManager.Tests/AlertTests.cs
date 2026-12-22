@@ -239,11 +239,12 @@ public sealed class AlertTests : IAsyncDisposable
         await using (var db = _server.Db())
         {
             // Earlier transfers to the Tagesgeld, linked.
-            db.Transactions.Add(new Transaction
-            {
-                AccountId = _giro.Id, ExternalId = "t1", Currency = "EUR", AmountMinor = -1000_00, BookingDate = new DateOnly(2026, 5, 2),
-                CounterpartyName = "Rücklagen", TransferAccountId = _other.Id, ImportedAt = LongAgo, UpdatedAt = LongAgo,
-            });
+            foreach (var (id, day) in new[] { ("t1", 2), ("t2", 4) })
+                db.Transactions.Add(new Transaction
+                {
+                    AccountId = _giro.Id, ExternalId = id, Currency = "EUR", AmountMinor = -1000_00, BookingDate = new DateOnly(2026, day, 2),
+                    CounterpartyName = "Rücklagen", TransferAccountId = _other.Id, ImportedAt = LongAgo, UpdatedAt = LongAgo,
+                });
             await db.SaveChangesAsync();
         }
         // Today's, its credit not fetched yet.
@@ -502,6 +503,43 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         Assert.Contains("an Check24 Vergleichsportal am", Assert.Single(await Notifications()).Body);
+    }
+
+    [Fact]
+    public async Task One_chance_transfer_link_does_not_silence_a_shop()
+    {
+        await Seed();
+        await using (var db = _server.Db())
+        {
+            // A card payment once paired with a Tagesgeld credit by amount and date.
+            db.Transactions.Add(new Transaction
+            {
+                AccountId = _giro.Id, ExternalId = "chance", Currency = "EUR", AmountMinor = -50_00, BookingDate = new DateOnly(2026, 5, 2),
+                CounterpartyName = "REWE", TransferAccountId = _other.Id, ImportedAt = LongAgo, UpdatedAt = LongAgo,
+            });
+            await db.SaveChangesAsync();
+        }
+        await Add("REWE", 49_99, "2026-06-11", Now);
+        await Add("REWE", 49_99, "2026-06-12", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal("Doppelte Abbuchung?", Assert.Single(await Notifications()).Title);
+    }
+
+    [Fact]
+    public async Task A_triple_debit_fetched_after_an_outage_is_reported()
+    {
+        await Seed();
+        await Add("Zalando", 10_00, "2026-03-01", LongAgo); // the account had bookings before
+        // Four weeks ago, fetched only now.
+        await Add("Shop", 49_99, "2026-05-18", Now);
+        await Add("Shop", 49_99, "2026-05-19", Now);
+        await Add("Shop", 49_99, "2026-05-20", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal("Mehrfache Abbuchung?", Assert.Single(await Notifications()).Title);
     }
 
     [Fact]

@@ -87,11 +87,16 @@ public sealed class AlertService(
         var fresh = debits.Where(d => d.ImportedAt >= newSince
             && (d.BookingDate >= recentFrom || (settled.Contains(d.AccountId) && d.BookingDate >= catchUpFrom))).ToList();
         // Counterparties that are own accounts: a transfer whose other side is not fetched yet is not linked yet, but
-        // is no payment to anybody.
-        var transferPartners = (await db.Transactions.AsNoTracking().Where(t => t.TransferAccountId != null && t.AmountMinor < 0)
-                .Select(t => new { t.CounterpartyName, t.CounterpartyIban }).Distinct().ToListAsync(ct))
-            .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
-        fresh = fresh.Where(d => d.Key is null || !transferPartners.Contains(d.Key)).ToList();
+        // is no payment to anybody. Only where transfers from the same account to that counterparty were linked at
+        // least twice in the last year: one card payment paired with a Tagesgeld credit by chance does not silence a
+        // shop for good.
+        var transferPartners = (await db.Transactions.AsNoTracking()
+                .Where(t => t.TransferAccountId != null && t.AmountMinor < 0 && t.BookingDate >= historyFrom)
+                .Select(t => new { t.AccountId, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct))
+            .Select(t => (t.AccountId, Key: CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)))
+            .Where(t => t.Key is not null)
+            .GroupBy(t => t).Where(g => g.Count() >= 2).Select(g => g.Key).ToHashSet();
+        fresh = fresh.Where(d => d.Key is null || !transferPartners.Contains((d.AccountId, d.Key))).ToList();
 
         if (enabled.Contains(AlertKind.Unusual))
         {
@@ -102,7 +107,7 @@ public sealed class AlertService(
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
             await UnusualAsync(debits, fresh, older, ct);
         }
-        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, recentFrom, ct);
+        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, fresh.Min(d => d.BookingDate), ct);
     }
@@ -159,9 +164,8 @@ public sealed class AlertService(
         }
     }
 
-    private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
+    private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, CancellationToken ct)
     {
-        var chainFrom = recentFrom.AddDays(-DuplicateWindowDays);
         // Keys are duplicate:{first id}:{count}; a group counts as reported by its first booking.
         var reported = (await db.Notifications.AsNoTracking().Where(n => n.Key != null && n.Key.StartsWith("duplicate:"))
             .Select(n => n.Key!).ToListAsync(ct)).Select(k => k.Split(':')[1]).ToHashSet();
@@ -169,10 +173,11 @@ public sealed class AlertService(
         {
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
             // A habit (day tickets, daily or twice a week) is no double debit. Counted in pairs of that amount there at
-            // most a few days apart, before the recent days: a run of daily tickets is many pairs. Pairs of groups that
-            // were reported (a merchant that double-charged) only count from a few on, so a habit that began while
-            // alerts were on goes quiet after some weeks.
-            var groups = Groups(all.Where(o => o.BookingDate < chainFrom));
+            // most a few days apart, among the bookings known before this one was fetched (what a sync catches up on
+            // all at once is no habit of itself): a run of daily tickets is many pairs. Pairs of groups that were
+            // reported (a merchant that double-charged) only count from a few on, so a habit that began while alerts
+            // were on goes quiet after some days.
+            var groups = Groups(all.Where(o => o.ImportedAt < d.ImportedAt));
             var pairs = groups.Sum(g => g.Count - 1);
             var unreportedPairs = groups.Where(g => !reported.Contains(g.Min(o => o.Id).ToString(CultureInfo.InvariantCulture))).Sum(g => g.Count - 1);
             if (unreportedPairs >= HabitPairs || pairs >= ReportedHabitPairs) continue;
