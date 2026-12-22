@@ -110,7 +110,8 @@ public sealed class AlertService(
                     .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.BookingDate < historyFrom)
                     .Select(t => new { t.CounterpartyName, t.CounterpartyIban }).Distinct().ToListAsync(ct))
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
-            await UnusualAsync(debits, fresh, older, ct);
+            var services = await db.CounterpartyAliases.Where(a => a.CounterpartyId == null).Select(a => a.Key).ToListAsync(ct);
+            await UnusualAsync(debits, fresh.Where(d => d.Key is null || !services.Contains(d.Key)).ToList(), older, ct);
         }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, settled, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, start, ct);
@@ -168,7 +169,9 @@ public sealed class AlertService(
             .Select(n => n.Key!).ToListAsync(ct)).Select(k => k.Split(':')[1]).ToHashSet();
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
-            var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
+            var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
+                // Two merchants behind one payment service are no double debit.
+                && (o.Shown is null || d.Shown is null || o.Shown == d.Shown)).ToList();
             // A habit (day tickets, daily or twice a week) is no double debit. Counted in pairs of that amount there at
             // most a few days apart, among the bookings known before this one was fetched (what a sync catches up on
             // all at once is no habit of itself): a run of daily tickets is many pairs. Pairs of groups that were
@@ -241,9 +244,12 @@ public sealed class AlertService(
     /// letters or go by IBAN.</summary>
     private static string? SharedName(List<Debit> group)
     {
-        if (group[0].Shown is not null || group[0].Key is not { } key || key.StartsWith("iban:", StringComparison.Ordinal)) return null;
+        var shown = group.Select(d => d.Shown).Distinct().ToList();
+        if (shown is [not null]) return null; // recognised as one: the label already fits
+        if (group[0].Key is not { } key || key.StartsWith("iban:", StringComparison.Ordinal)) return null;
         var names = group.Select(d => d.Name!.Trim()).ToList();
-        if (names.Distinct().Count() == 1) return null; // one name: the label already fits
+        // One name: the label already fits, unless only some are recognised.
+        if (names.Distinct().Count() == 1) return shown.Count == 1 ? null : CounterpartyKey.Readable(names[0]);
         var length = 0;
         while (names.All(n => n.Length > length) && names.All(n => n[length] == names[0][length])) length++;
         var prefix = names[0][..length];

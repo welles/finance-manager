@@ -153,8 +153,14 @@ public sealed class Transaction
     /// <summary>What it was for, in readable words; the bank's text stays in <see cref="RemittanceInformation"/>.</summary>
     public string? DisplayPurpose { get; set; }
 
-    /// <summary>Who set the counterparty and the purpose; what the user entered is never overwritten.</summary>
-    public NamingSource NamingSource { get; set; }
+    /// <summary>Claude was asked for the names (also when it could not tell): not asked again.</summary>
+    public bool NamingDone { get; set; }
+
+    /// <summary>The user entered the counterparty (or went back to the bank's): never overwritten.</summary>
+    public bool NameByUser { get; set; }
+
+    /// <summary>The user entered the purpose: never overwritten.</summary>
+    public bool PurposeByUser { get; set; }
 
     /// <summary>Claude was not sure about the names: for the user to look at.</summary>
     public bool NamingUnsure { get; set; }
@@ -165,14 +171,6 @@ public sealed class Transaction
     public string ShownName => Counterparty?.Name ?? CounterpartyName ?? BankTransactionCode ?? "Unbekannt";
 
     public string? ShownPurpose => DisplayPurpose ?? RemittanceInformation;
-}
-
-public enum NamingSource
-{
-    /// <summary>Claude was not asked yet.</summary>
-    None,
-    Ai,
-    User,
 }
 
 /// <summary>A company or person the user exchanges money with, however the bank spells it and whatever IBANs it uses:
@@ -194,8 +192,9 @@ public sealed class CounterpartyAlias
     /// <summary>See <see cref="Services.CounterpartyKey"/>.</summary>
     public required string Key { get; set; }
 
-    public int CounterpartyId { get; set; }
-    public Counterparty Counterparty { get; set; } = null!;
+    /// <summary>Null for a payment service: behind it are many merchants, each booking is named by itself.</summary>
+    public int? CounterpartyId { get; set; }
+    public Counterparty? Counterparty { get; set; }
 
     /// <summary>Set by the user's correction.</summary>
     public bool ByUser { get; set; }

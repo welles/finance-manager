@@ -121,7 +121,7 @@ public sealed class NamingTests : IAsyncDisposable
         var c = await Add("EDEKA MUELLER", "K3", -12_00);
         await Namer.RunAsync();
 
-        Assert.Equal(("Edeka", "Wocheneinkauf", NamingSource.User), ((await Get(a)).ShownName, (await Get(a)).ShownPurpose, (await Get(a)).NamingSource));
+        Assert.Equal(("Edeka", "Wocheneinkauf"), ((await Get(a)).ShownName, (await Get(a)).ShownPurpose));
         Assert.Equal(("Edeka", "Einkauf"), ((await Get(b)).ShownName, (await Get(b)).ShownPurpose));
         Assert.Equal("Edeka", (await Get(c)).ShownName);
         await using var db = _server.Db();
@@ -230,6 +230,60 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_payment_service_Claude_recognises_names_each_booking_by_itself()
+    {
+        _model.Names["Mollie"] = new("Shop A", false, "", true); // first taken for the merchant itself
+        _model.Names["Bestellung B"] = new("Shop B", false, "", true, ViaService: true);
+        _model.Names["Bestellung C"] = new("Shop C", false, "", true, ViaService: true);
+        var a = await Add("Mollie", null, -10_00);
+        await Namer.RunAsync();
+        var b = await Add("Mollie", "Bestellung B", -10_00);
+        await Namer.RunAsync();
+        var c = await Add("Mollie", "Bestellung C", -10_00);
+        await Namer.RunAsync();
+
+        Assert.Equal(("Shop A", "Shop B", "Shop C"), ((await Get(a)).ShownName, (await Get(b)).ShownName, (await Get(c)).ShownName));
+        Assert.Null(_model.Requests[^1].Single().Known);
+        Assert.False(await Names.GoesForAllAsync("mollie"));
+        await Names.SaveAsync(c, "Laden C", null);
+        Assert.Equal(("Shop B", "Laden C"), ((await Get(b)).ShownName, (await Get(c)).ShownName));
+    }
+
+    [Fact]
+    public async Task A_purpose_entered_before_the_naming_does_not_keep_the_counterparty_from_being_found()
+    {
+        _model.Names["EDEKA 1"] = new("Edeka", false, "Einkauf", true);
+        var purpose = await Add("EDEKA 1", null, -10_00);
+        var name = await Add("REWE", null, -10_00);
+        _model.Names["REWE"] = new("Rewe", false, "Einkauf", true);
+        await Names.SaveAsync(purpose, null, "Grillen");
+        await Names.SaveAsync(name, "REWE City", null);
+
+        await Namer.RunAsync();
+
+        Assert.Equal(("Edeka", "Grillen"), ((await Get(purpose)).ShownName, (await Get(purpose)).ShownPurpose));
+        Assert.Equal(("REWE City", "Einkauf"), ((await Get(name)).ShownName, (await Get(name)).ShownPurpose));
+    }
+
+    [Fact]
+    public async Task A_booking_left_out_of_the_answer_is_asked_once_more()
+    {
+        var id = await Add("ALDI", null, -10_00);
+        _model.WhileAsking = () =>
+        {
+            if (_model.Requests.Count == 2) _model.Names["ALDI"] = new("Aldi", false, "Einkauf", true);
+            return Task.CompletedTask;
+        };
+        await Add("Unbekannt", null, -5_00);
+
+        await Namer.RunAsync();
+        await Namer.RunAsync();
+
+        Assert.Equal("Aldi", (await Get(id)).ShownName);
+        Assert.Equal(2, _model.Requests.Count);
+    }
+
+    [Fact]
     public async Task Only_bookings_from_the_start_date_on_are_sent()
     {
         await Add("ALT", null, -10_00, "2026-03-01");
@@ -238,7 +292,7 @@ public sealed class NamingTests : IAsyncDisposable
 
         await Namer.RunAsync();
 
-        Assert.Equal(["NEU"], _model.Requests.Single().Select(i => i.Counterparty));
+        Assert.Equal(["NEU"], _model.Requests.SelectMany(r => r).Select(i => i.Counterparty).Distinct());
     }
 
     [Fact]
@@ -291,6 +345,25 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Two_merchants_behind_a_payment_service_are_no_double_debit()
+    {
+        _model.Names["Spotify"] = new("Spotify", false, "", true);
+        _model.Names["Steam"] = new("Steam", false, "", true);
+        await Add("PayPal Europe", "Spotify", -20_00, "2026-06-13");
+        await Add("PayPal Europe", "Steam", -20_00, "2026-06-14");
+        await Namer.RunAsync();
+        var alerts = _server.Get<FinanceManager.Web.Notifications.AlertService>();
+        await alerts.CheckAsync();
+        await using var db = _server.Db();
+        Assert.Empty(await db.Notifications.ToListAsync());
+
+        await Add("PayPal Europe", "Steam", -20_00, "2026-06-15");
+        await Namer.RunAsync();
+        await alerts.CheckAsync();
+        Assert.StartsWith("2 × 20,00 € an Steam am 14. Juni und 15. Juni.", (await db.Notifications.SingleAsync()).Body);
+    }
+
+    [Fact]
     public async Task Transfers_are_left_out_and_nothing_is_asked_without_a_key()
     {
         var id = await Add("Ich", "Sparen", -100_00);
@@ -302,7 +375,7 @@ public sealed class NamingTests : IAsyncDisposable
         await Namer.RunAsync();
 
         Assert.Empty(_model.Requests);
-        Assert.Equal(NamingSource.None, (await Get(id)).NamingSource);
+        Assert.False((await Get(id)).NamingDone);
     }
 
     [Fact]
