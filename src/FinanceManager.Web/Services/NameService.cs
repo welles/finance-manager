@@ -124,7 +124,8 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
                 // Back to a name it had itself: the one in between was a mistake and is not kept.
                 var back = await db.FormerNames.AnyAsync(f => f.CounterpartyId == id && f.Name == lower && !f.Joined, ct);
                 await KeepAsync(db, counterparty, id, keepName: !back, ct);
-                await db.FormerNames.Where(f => f.Name == lower).ExecuteDeleteAsync(ct);
+                // The name of one joined with it stays noted, for when it is called otherwise again.
+                await db.FormerNames.Where(f => f.Name == lower && !(f.CounterpartyId == id && f.Joined)).ExecuteDeleteAsync(ct);
             }
             (counterparty.Name, counterparty.IsPerson) = (title, isPerson);
             await db.SaveChangesAsync(ct);
@@ -210,6 +211,7 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
                 .ExecuteUpdateAsync(s => s.SetProperty(f => f.CounterpartyId, intoId).SetProperty(f => f.Joined, true), ct);
         if (!keepName) return;
         var name = from.Name.ToLowerInvariant();
+        if (await db.FormerNames.AnyAsync(f => f.Name == name && f.CounterpartyId == intoId && f.Joined, ct)) return;
         await db.FormerNames.Where(f => f.Name == name).ExecuteDeleteAsync(ct);
         db.FormerNames.Add(new FormerName { Name = name, CounterpartyId = intoId, Joined = joined });
         await db.SaveChangesAsync(ct);
