@@ -279,14 +279,18 @@ public sealed class NamingTests : IAsyncDisposable
         _model.Names["Spotify"] = new("Spotify", false, "Musik", true);
         _model.Names["Steam"] = new("Steam", false, "Spiel", true);
         _model.Titles["Spotify"] = new("Spotify-Abo", "Spotify Family");
-        foreach (var date in new[] { "2026-02-09", "2026-03-09", "2026-04-09", "2026-05-09" }) await Add("PayPal Europe", "Spotify", -10_99, date);
+        foreach (var date in new[] { "2025-11-09", "2025-12-09", "2026-01-09", "2026-02-09", "2026-03-09", "2026-04-09", "2026-05-09" }) await Add("PayPal Europe", "Spotify", -10_99, date);
         var last = await Add("PayPal Europe", "Spotify", -10_99, "2026-06-09");
         await Namer.RunAsync();
         var steam = await Add("PayPal Europe", "Steam", -9_99, "2026-06-12");
+        _model.Names["Nr 123"] = new("", false, "Bestellung 123", true);
+        var unknown = await Add("PayPal Europe", "Nr 123", -9_99, "2026-06-13");
         await Namer.RunAsync();
 
         var payment = Assert.Single(await _server.Get<RecurringPayments>().FindAsync());
         Assert.Contains(steam, payment.Bookings!);
+        Assert.Contains(unknown, payment.Bookings!);
+        Assert.Equal("Bestellung 123", (await Get(unknown)).ShownPurpose);
         Assert.Equal(("Spotify-Abo", "Spotify Family"), (payment.Title, payment.Guess));
         Assert.Equal(("Spotify-Abo", "Spiel"), ((await Get(last)).ShownPurpose, (await Get(steam)).ShownPurpose));
     }
@@ -442,6 +446,22 @@ public sealed class NamingTests : IAsyncDisposable
 
         Assert.Empty(_model.Requests);
         Assert.False((await Get(id)).NamingDone);
+    }
+
+    [Fact]
+    public async Task A_recurring_payment_renamed_on_a_page_loaded_before_Claude_named_it_gets_the_users_name()
+    {
+        _model.Titles["Netflix"] = new("Netflix-Abo", "");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("Netflix", null, -12_99, date);
+        var recurring = _server.Get<RecurringPayments>();
+        var shown = Assert.Single(await recurring.FindAsync());
+        await Namer.RunAsync();
+
+        await Names.RenameSubscriptionAsync(shown, "Filme");
+
+        Assert.Equal("Filme", Assert.Single(await recurring.FindAsync()).Title);
+        await using var db = _server.Db();
+        Assert.Equal("Filme", (await db.SubscriptionNames.SingleAsync()).Name);
     }
 
     [Fact]
