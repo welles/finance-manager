@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 namespace FinanceManager.Web.Services;
 
 /// <summary>Where money went to or came from in the month: one counterparty, all its bookings.</summary>
-public sealed record CounterpartyTotal(string Name, decimal Amount, int Count, string? Category);
+/// <param name="Searchable">The name finds its bookings (not a stand-in for a counterparty without one).</param>
+public sealed record CounterpartyTotal(string Name, decimal Amount, int Count, string? Category, bool Searchable = true);
 
 public sealed record LargeExpense(string Name, decimal Amount, DateOnly Date, string? Category);
 
@@ -42,9 +43,22 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         month = new DateOnly(month.Year, month.Month, 1);
         var end = month.AddMonths(1);
         var d = await dashboard.GetAsync(month, ct);
-        var before = d.Months.Where(m => m.Month < month).TakeLast(TrendMonths).ToList();
-
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // Worked out here: the dashboard's window ends with the current month, so it cuts the months before older ones.
+        var trendFrom = month.AddMonths(-TrendMonths);
+        var firstBooking = await db.Transactions.Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
+        var earlier = await db.Transactions.AsNoTracking()
+            .Where(t => t.TransferAccountId == null && t.BookingDate >= trendFrom && t.BookingDate < month)
+            .Select(t => new { t.BookingDate, t.AmountMinor }).ToListAsync(ct);
+        var before = Enumerable.Range(0, TrendMonths).Select(i => trendFrom.AddMonths(i))
+            .Where(m => firstBooking is { } f && m >= new DateOnly(f.Year, f.Month, 1))
+            .Select(m =>
+            {
+                var inMonth = earlier.Where(b => b.BookingDate >= m && b.BookingDate < m.AddMonths(1)).ToList();
+                return new MonthFigures(m, inMonth.Where(b => b.AmountMinor > 0).Sum(b => b.AmountMinor) / 100m,
+                    inMonth.Where(b => b.AmountMinor < 0).Sum(b => b.AmountMinor) / 100m);
+            })
+            .ToList();
         var bookings = await db.Transactions.AsNoTracking()
             .Where(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end)
             .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
@@ -64,7 +78,8 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             {
                 var latest = g.OrderByDescending(b => b.BookingDate).First();
                 return new CounterpartyTotal(Name(latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
-                    g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null));
+                    g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null),
+                    Searchable: g.Key.Length > 0 && !g.Key.StartsWith("iban:", StringComparison.Ordinal));
             })
             .OrderByDescending(t => t.Amount).ThenBy(t => t.Name).Take(TopCount).ToList();
 
@@ -72,8 +87,9 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .Select(b => new LargeExpense(Name(b.CounterpartyName, b.CounterpartyIban), -b.AmountMinor / 100m, b.BookingDate, b.Category))
             .ToList();
 
-        // The last price of the payment came in this month and is higher than before.
-        var prices = (await recurring.FindAsync(ct))
+        // As at the end of the month: the last price came in this month and is higher than before (later payments,
+        // already booked in the following month, do not hide it).
+        var prices = (await recurring.FindAsync(ct, asOf: end.AddDays(-1)))
             .Where(p => p.Increased && p.LastDate >= month && p.LastDate < end)
             .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? "Überweisung ohne Namen" : p.Label,
                 p.PreviousAmount!.Value, p.LastAmount))

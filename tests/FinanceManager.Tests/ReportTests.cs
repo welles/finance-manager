@@ -66,6 +66,7 @@ public sealed class ReportTests : IAsyncDisposable
         Assert.Equal(-999m, facts.Previous.Expenses);
         Assert.Equal([("Vermieter", 900m, 1), ("Überweisung ohne Namen", 150m, 1), ("REWE SAGT DANKE", 100m, 2)],
             facts.TopExpenses.Select(t => (t.Name, t.Amount, t.Count)));
+        Assert.Equal([true, false, true], facts.TopExpenses.Select(t => t.Searchable));
         Assert.Equal(("Arbeitgeber GmbH", 3000m), (facts.TopIncome[0].Name, facts.TopIncome[0].Amount));
         Assert.Equal(100m, facts.Categories.Single(c => c.Name == "Lebensmittel").Amount);
         // IBANs stay on the server.
@@ -94,7 +95,7 @@ public sealed class ReportTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task No_report_on_the_first_days_of_a_month()
+    public async Task No_report_on_the_first_days_of_a_month_and_one_written_by_hand_then_is_written_again_with_all_bookings()
     {
         await using var server = new TestServer(services: s => s.Replace(ServiceDescriptor.Singleton<IReportWriter>(_writer)));
         server.Time.Advance(new DateTimeOffset(2026, 7, 1, 10, 0, 0, TimeSpan.Zero) - server.Time.GetUtcNow());
@@ -115,6 +116,17 @@ public sealed class ReportTests : IAsyncDisposable
         await server.Get<ReportService>().CheckAsync();
 
         Assert.Empty(_writer.Requests);
+
+        // Written by hand on the 1st: no push, and on the 3rd written again with the bookings synced since, then pushed.
+        Assert.NotNull(await server.Get<ReportService>().RewriteAsync(June));
+        server.Time.Advance(TimeSpan.FromDays(2));
+        await using (var db = server.Db())
+            await db.Connections.ExecuteUpdateAsync(s => s.SetProperty(c => c.LastSyncAt, server.Time.GetUtcNow()));
+        await server.Get<ReportService>().CheckAsync();
+        await server.Get<ReportService>().CheckAsync();
+
+        Assert.Equal(2, _writer.Requests.Count);
+        Assert.Equal("report:2026-06", Assert.Single(await server.Get<NotificationService>().GetLatestAsync(10)).Key);
     }
 
     [Fact]
@@ -167,6 +179,54 @@ public sealed class ReportTests : IAsyncDisposable
         Assert.Single(_writer.Requests);
     }
 
+
+    [Fact]
+    public async Task A_push_that_did_not_go_out_follows_on_the_next_run()
+    {
+        await Seed(lastSync: Now);
+        await Add("REWE", -50_00, "2026-06-10", "Lebensmittel");
+        await using (var db = _server.Db())
+        {
+            db.Reports.Add(new MonthlyReport { Month = June, CreatedAt = Now, Headline = "Ruhiger Juni.", Summary = "Text." });
+            await db.SaveChangesAsync();
+        }
+
+        await Reports.CheckAsync();
+
+        Assert.Empty(_writer.Requests);
+        Assert.Equal("Ruhiger Juni.", Assert.Single(await Notifications()).Body);
+    }
+
+    [Fact]
+    public async Task A_price_increase_in_the_month_is_reported_though_the_next_payment_is_booked_already()
+    {
+        await Seed(lastSync: Now);
+        foreach (var d in new[] { "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01" }) await Add("Netflix", -12_99, d, null);
+        await Add("Netflix", -13_99, "2026-06-01", null);
+        await Add("Netflix", -13_99, "2026-07-01", null);
+
+        var facts = await _server.Get<ReportQueries>().GetFactsAsync(June);
+
+        Assert.Equal(new PriceChange("Netflix", 12.99m, 13.99m), Assert.Single(facts.PriceIncreases));
+        Assert.Empty((await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2026, 5, 1))).PriceIncreases);
+    }
+
+    [Fact]
+    public async Task An_older_month_gets_the_six_months_before_it()
+    {
+        await Seed(lastSync: Now);
+        await Add("REWE", -10_00, "2025-02-15", null);
+        await Add("REWE", -20_00, "2025-09-15", null);
+
+        // Ten months back: the dashboard's window (ending with this month) would start only in August.
+        var facts = await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2025, 9, 1));
+
+        Assert.Equal([new DateOnly(2025, 3, 1), new(2025, 4, 1), new(2025, 5, 1), new(2025, 6, 1), new(2025, 7, 1), new(2025, 8, 1)],
+            facts.MonthsBefore.Select(m => m.Month));
+        Assert.All(facts.MonthsBefore, m => Assert.Equal(0m, m.Expenses));
+        // Not before the month of the first booking.
+        Assert.Equal(5, (await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2025, 7, 1))).MonthsBefore.Count);
+    }
     [Fact]
     public async Task With_the_push_switched_off_the_report_is_written_without_one()
     {

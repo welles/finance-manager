@@ -41,29 +41,34 @@ public sealed class ReportService(
         if (today.Day < ReportDay) return;
         var month = LastMonth;
         var end = month.AddMonths(1);
+        var key = $"report:{month:yyyy-MM}";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (await db.Reports.AnyAsync(r => r.Month == month, ct)) return;
 
         // The month's bookings are in once a sync ran on the report day or later.
         var reportDay = new DateOnly(today.Year, today.Month, ReportDay).ToDateTime(TimeOnly.MinValue);
         var due = new DateTimeOffset(reportDay, time.LocalTimeZone.GetUtcOffset(reportDay));
-        var synced = await db.Connections.AsNoTracking().Where(c => c.Status == ConnectionStatus.Active)
-            .AnyAsync(c => c.LastSyncAt >= due, ct);
-        if (!synced) return;
-        if (!await db.Transactions.AnyAsync(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end, ct)) return;
-        // Sorting the bookings may have stopped for a sync; the figures by category wait for it, but not forever.
-        if (classifier.IsConfigured && today.Day < GiveUpDay && await db.Transactions.AnyAsync(t => t.CategorySource == CategorySource.None
-                && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= month && t.BookingDate < end, ct))
-            return;
+        var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(r => r.Month == month, ct);
+        // Written by hand before the month's last bookings were in: written again with them.
+        if (report is null || report.CreatedAt < due)
+        {
+            var synced = await db.Connections.AsNoTracking().Where(c => c.Status == ConnectionStatus.Active)
+                .AnyAsync(c => c.LastSyncAt >= due, ct);
+            if (!synced) return;
+            if (!await db.Transactions.AnyAsync(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end, ct)) return;
+            // Sorting the bookings may have stopped for a sync; the figures by category wait for it, but not forever.
+            if (classifier.IsConfigured && today.Day < GiveUpDay && await db.Transactions.AnyAsync(t => t.CategorySource == CategorySource.None
+                    && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= month && t.BookingDate < end, ct))
+                return;
+            report = await WriteAsync(month, allowWithoutText: today.Day >= GiveUpDay, ct);
+            if (report is null) return;
+        }
 
-        var report = await WriteAsync(month, allowWithoutText: today.Day >= GiveUpDay, ct);
-        if (report is null) return;
-
+        // By the message rather than the report: a push that did not go out (stopped, failed) goes out on the next run.
+        if (await db.Notifications.AnyAsync(n => n.Key == key, ct)) return;
         if (!(await AlertSettings.GetAsync(db, ct)).Contains(AlertKind.MonthlyReport)) return;
         var facts = await queries.GetFactsAsync(month, ct);
         var body = report.Headline ?? $"Einnahmen {Format.Money(facts.Current.Income)}, Ausgaben {Format.Money(-facts.Current.Expenses)}.";
-        await notifications.NotifyAsync($"report:{month:yyyy-MM}", $"Monatsbericht {month.ToString("MMMM", Culture)}", body,
-            Url(month), ct);
+        await notifications.NotifyAsync(key, $"Monatsbericht {month.ToString("MMMM", Culture)}", body, Url(month), ct);
     }
 
     public static string Url(DateOnly month) => $"/reports/{month:yyyy-MM}";
@@ -121,11 +126,13 @@ public sealed class ReportService(
                 report = new MonthlyReport { Month = month };
                 db.Reports.Add(report);
             }
-            // A failed rewrite keeps the text there is.
-            else if (text is null && report.Summary is not null) return report;
             report.CreatedAt = time.GetUtcNow();
-            report.Headline = text?.Headline;
-            report.Summary = text is null ? null : string.Join("\n\n", text.Paragraphs);
+            // Without a new text (Claude failed or is not set up) the text there is stays; the figures are worked out when shown.
+            if (text is not null)
+            {
+                report.Headline = text.Headline;
+                report.Summary = string.Join("\n\n", text.Paragraphs);
+            }
             await db.SaveChangesAsync(ct);
             Changed?.Invoke();
             return report;
