@@ -160,7 +160,16 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var price = PriceBefore(stream, match.Days);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
             price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since,
-            Bookings: stream.Select(t => t.Id).ToList(), Recognised: recognised.Count > 0);
+            Bookings: Own(stream, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0);
+    }
+
+    /// <summary>Without single purchases of a similar amount: an amount there only once, with a payment of the repeated
+    /// amount less than half an interval away. A new price stands alone in its interval and belongs to it.</summary>
+    private static IEnumerable<Transaction> Own(List<Transaction> stream, int intervalDays)
+    {
+        var repeated = stream.GroupBy(t => t.AmountMinor).Where(g => g.Count() > 1).SelectMany(g => g).ToList();
+        return stream.Where(t => repeated.Contains(t)
+            || !repeated.Any(r => Math.Abs(r.BookingDate.DayNumber - t.BookingDate.DayNumber) * 2 < intervalDays));
     }
 
     private static bool Fits((Interval Interval, int Days, int Tolerance) i, int count, List<int> gaps, int? minimum)
