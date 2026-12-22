@@ -90,6 +90,11 @@ public sealed class StartDateTests : IAsyncDisposable
         var june = await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2026, 6, 1));
         Assert.Equal([new DateOnly(2026, 5, 1)], june.MonthsBefore.Select(m => m.Month));
         Assert.Equal(40m, june.Categories.Single().Average);
+
+        // Claude learns that April's figures are not those of a full month.
+        Assert.Null(june.PartialFrom);
+        var cut = await _server.Get<ReportQueries>().GetFactsAsync(April);
+        Assert.Contains("\"partialFrom\":\"2026-04-20\"", ClaudeReportWriter.Prompt(cut));
     }
 
     [Fact]

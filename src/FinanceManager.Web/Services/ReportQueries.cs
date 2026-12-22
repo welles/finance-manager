@@ -13,6 +13,7 @@ public sealed record PriceChange(string Name, decimal Before, decimal Now);
 
 /// <summary>The figures of a monthly report. Transfers between own accounts are left out; amounts going out are
 /// positive here.</summary>
+/// <param name="PartialFrom">The start date when it cuts into the month: the figures count from that day only.</param>
 public sealed record ReportFacts(
     DateOnly Month,
     MonthFigures Current,
@@ -24,7 +25,8 @@ public sealed record ReportFacts(
     IReadOnlyList<LargeExpense> LargestExpenses,
     IReadOnlyList<PriceChange> PriceIncreases,
     int Bookings,
-    bool HasPrevious)
+    bool HasPrevious,
+    DateOnly? PartialFrom = null)
 {
     /// <summary>Share of the income left over; null without income.</summary>
     public decimal? SavingsRate => Current.Income > 0 ? Math.Round(Current.Net / Current.Income, 3) : null;
@@ -106,6 +108,6 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .ToList();
 
         return new ReportFacts(month, d.Current, d.Previous, before, d.Spending, Top(outgoing: true), Top(outgoing: false), largest, prices,
-            bookings.Count, d.HasPrevious);
+            bookings.Count, d.HasPrevious, start > month && start < end ? start : null);
     }
 }
