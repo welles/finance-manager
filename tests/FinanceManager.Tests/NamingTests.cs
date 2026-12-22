@@ -273,6 +273,37 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_general_text_first_taken_for_one_merchant_is_not_tied_to_it()
+    {
+        foreach (var name in new[] { "Rewe", "Aldi", "Lidl" }) _model.Names["Einkauf " + name] = new(name, false, "Einkauf", true);
+        var rewe = await Add("Kartenzahlung", "Einkauf Rewe", -10_00);
+        await Namer.RunAsync();
+        var aldi = await Add("Kartenzahlung", "Einkauf Aldi", -11_00);
+        var lidl = await Add("Kartenzahlung", "Einkauf Lidl", -12_00);
+
+        await Namer.RunAsync();
+
+        Assert.Equal(("Rewe", "Aldi", "Lidl"), ((await Get(rewe)).ShownName, (await Get(aldi)).ShownName, (await Get(lidl)).ShownName));
+        Assert.False(await Names.GoesForAllAsync("kartenzahlung"));
+    }
+
+    [Fact]
+    public async Task A_wrongly_learnt_spelling_is_learnt_anew()
+    {
+        _model.Names["REWE MARKT"] = new("Lieferando", false, "", true);
+        await Add("REWE MARKT", null, -10_00);
+        await Namer.RunAsync();
+        _model.Names["REWE MARKT"] = new("Rewe", false, "", true);
+        await Add("REWE MARKT", null, -11_00);
+        await Namer.RunAsync();
+        var pending = await Add("REWE MARKT", null, -12_00, pending: true);
+
+        await Namer.RunAsync();
+
+        Assert.Equal("Rewe", (await Get(pending)).ShownName);
+    }
+
+    [Fact]
     public async Task A_guessed_payment_service_is_not_learnt()
     {
         _model.Names["XY MARKT"] = new("Lieferdienst", false, "", false, ViaService: true);

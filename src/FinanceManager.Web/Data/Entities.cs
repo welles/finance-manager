@@ -193,7 +193,7 @@ public sealed class CounterpartyAlias
     /// <summary>See <see cref="Services.CounterpartyKey"/>.</summary>
     public required string Key { get; set; }
 
-    /// <summary>Null for a payment service: behind it are many merchants, each booking is named by itself.</summary>
+    /// <summary>Null for a payment service or a general text ("Kartenzahlung"): behind it are many merchants, each booking is named by itself.</summary>
     public int? CounterpartyId { get; set; }
     public Counterparty? Counterparty { get; set; }
 

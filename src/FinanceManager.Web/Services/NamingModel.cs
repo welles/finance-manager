@@ -11,7 +11,7 @@ namespace FinanceManager.Web.Services;
 public sealed record NamingItem(int Id, decimal Amount, string? Counterparty, string? Purpose, string? BankCode, string? Known);
 
 /// <param name="Name">Empty when the texts do not tell.</param>
-/// <param name="ViaService">The bank's counterparty is a payment service with other merchants behind it.</param>
+/// <param name="ViaService">The bank's counterparty is a payment service or a general text, with many merchants behind it.</param>
 public sealed record BookingName(string Name, bool IsPerson, string Purpose, bool Sure, bool ViaService = false);
 
 public sealed record SubscriptionItem(int Id, string Counterparty, IReadOnlyList<string> Texts, decimal Amount, Interval Interval, string? Category);
@@ -55,9 +55,10 @@ public sealed class ClaudeNamingModel(IOptions<ClaudeOptions> options, ILogger<C
         MUELLER" or "E-Center", is "Edeka". If one of the known counterparties is the same company or person, use its
         exact name; keep apart what people see as different companies. Behind a payment service (PayPal, Klarna,
         SumUp, Mollie, ...) name the actual merchant when the texts tell it, else the service. When a booking has
-        "known", use exactly that name, unless the counterparty is a payment service. Persons keep their full name. Empty when the texts do not tell who it is.
+        "known", use exactly that name, unless the texts clearly name someone else. Persons keep their full name. Empty when the texts do not tell who it is.
         person: true for a private person.
-        service: true when the bank's counterparty is such a payment service, whose payments go to many merchants.
+        service: true when the bank's counterparty is such a payment service or only a general text ("Kartenzahlung",
+        "Lastschrift"), so that other bookings with the same text can be other merchants.
         purpose: what it was for, in a few German words ("Google One", "Miete Januar", "Einkauf", "Gehalt Dezember
         2026"). Keep what helps to recognise it (month, product, invoice number of a bill), drop card data, dates and
         codes. Empty when the texts say nothing about it; do not repeat the name.
