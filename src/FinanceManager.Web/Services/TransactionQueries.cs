@@ -59,10 +59,14 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
-            // The IBAN too: counterparties without a name (and links from alerts about them) are found by it.
-            query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
-                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text)
-                || AppDbContext.Lower(t.CounterpartyIban)!.Contains(text));
+            // An IBAN (with or without spaces) finds counterparties without a name, and links from alerts about them;
+            // other searches do not match IBANs, so "4711" finds the invoice number, not account numbers.
+            var iban = TransferDetector.Normalize(search).ToLowerInvariant();
+            if (System.Text.RegularExpressions.Regex.IsMatch(iban, "^[a-z]{2}[0-9]{2}[a-z0-9]{11,30}$"))
+                query = query.Where(t => AppDbContext.Lower(t.CounterpartyIban) == iban);
+            else
+                query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
+                    || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }

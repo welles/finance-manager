@@ -45,8 +45,8 @@ public sealed class AlertService(
 
     internal const int DuplicateWindowDays = 3;
 
-    /// <summary>That amount was paid there twice within a few days this often before: a habit (day tickets), not a
-    /// double debit. A monthly payment that comes twice is never a habit.</summary>
+    /// <summary>That amount came there in this many groups of a few days before, none of them reported: a habit (day
+    /// tickets), not a double debit. A monthly payment that comes twice is never a habit.</summary>
     internal const int HabitCount = 2;
 
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
@@ -66,7 +66,7 @@ public sealed class AlertService(
         // Debits of the last year and a bit; the new ones among them are what alerts look at.
         var debits = await db.Transactions.AsNoTracking()
             .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= historyFrom)
-            .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban))
+            .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban, t.CategoryId))
             .ToListAsync(ct);
         var fresh = debits.Where(d => d.BookingDate >= recentFrom && d.ImportedAt >= newSince).ToList();
         // Counterparties that are own accounts: a transfer whose other side is not fetched yet is not linked yet, but
@@ -85,12 +85,13 @@ public sealed class AlertService(
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
             await UnusualAsync(debits, fresh, older, ct);
         }
-        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(debits, fresh, recentFrom, ct);
+        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, recentFrom, ct);
     }
 
-    private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban)
+    private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban,
+        int? CategoryId)
     {
         public string? Key => CounterpartyKey.For(Name, Iban);
         /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
@@ -130,16 +131,20 @@ public sealed class AlertService(
         }
     }
 
-    private async Task DuplicatesAsync(List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
+    private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
     {
         var chainFrom = recentFrom.AddDays(-DuplicateWindowDays);
+        var reported = (await db.Notifications.AsNoTracking().Where(n => n.Key != null && n.Key.StartsWith("duplicate:"))
+            .Select(n => n.Key!).ToListAsync(ct)).ToHashSet();
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
-            // A habit (the same day ticket again and again) is no double debit: that amount was paid there often before.
-            var earlier = all.Where(o => o.BookingDate < chainFrom).OrderBy(o => o.BookingDate).ToList();
-            var closePairs = earlier.Zip(earlier.Skip(1)).Count(p => p.Second.BookingDate.DayNumber - p.First.BookingDate.DayNumber <= DuplicateWindowDays);
-            if (closePairs >= HabitCount) continue;
+            // A habit (the same day ticket again and again) is no double debit: that amount came there in groups of a
+            // few days before, groups nobody was warned about. A merchant that double-charged before (and was
+            // reported) is no habit.
+            var habitGroups = Groups(all.Where(o => o.BookingDate < chainFrom))
+                .Count(g => g.Count >= 2 && !reported.Contains($"duplicate:{g.Min(o => o.Id)}"));
+            if (habitGroups >= HabitCount) continue;
             // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group), recent ones
             // only: one alert per group, keyed by its first booking, with the real count.
             var candidates = all.Where(o => o.BookingDate >= chainFrom).ToList();
@@ -165,24 +170,45 @@ public sealed class AlertService(
     private async Task BudgetsAsync(AppDbContext db, DateOnly today, List<Debit> fresh, CancellationToken ct)
     {
         var current = new DateOnly(today.Year, today.Month, 1);
-        var months = fresh.Select(d => new DateOnly(d.BookingDate.Year, d.BookingDate.Month, 1)).Append(current).Distinct();
+        static DateOnly MonthOf(DateOnly d) => new(d.Year, d.Month, 1);
         var budgets = await db.Categories.AsNoTracking().Where(c => c.BudgetMinor > 0).ToListAsync(ct);
+        // A past month only for the categories a new booking landed in: nothing else changed there.
+        var months = fresh.Select(d => MonthOf(d.BookingDate)).Append(current).Distinct();
         foreach (var month in months)
-        foreach (var category in budgets)
         {
-            var spent = -await db.Transactions
-                .Where(t => t.CategoryId == category.Id && t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < month.AddMonths(1))
-                .SumAsync(t => t.AmountMinor, ct);
-            var budget = category.BudgetMinor!.Value;
-            var share = spent * 100 / budget;
-            var monthName = month.ToString("MMMM", Culture);
-            if (share >= 100)
-                await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:100", $"Budget überschritten: {category.Name}",
-                    $"{Money(spent)} von {Money(budget)} im {monthName}, {Money(spent - budget)} darüber.", "/", ct);
-            else if (share >= 80 && month == current && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
-                await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:80", $"Budget fast ausgeschöpft: {category.Name}",
-                    $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
+            var spentBy = await db.Transactions
+                .Where(t => t.CategoryId != null && t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < month.AddMonths(1))
+                .GroupBy(t => t.CategoryId!.Value).Select(g => new { Category = g.Key, Sum = g.Sum(t => t.AmountMinor) })
+                .ToDictionaryAsync(g => g.Category, g => -g.Sum, ct);
+            var touched = fresh.Where(d => MonthOf(d.BookingDate) == month).Select(d => d.CategoryId).ToHashSet();
+            foreach (var category in budgets.Where(c => month == current || touched.Contains(c.Id)))
+                await BudgetAsync(db, category, month, month == current, spentBy.GetValueOrDefault(category.Id), ct);
         }
+    }
+
+    private async Task BudgetAsync(AppDbContext db, Category category, DateOnly month, bool isCurrent, long spent, CancellationToken ct)
+    {
+        var budget = category.BudgetMinor!.Value;
+        var share = spent * 100 / budget;
+        var monthName = month.ToString("MMMM", Culture);
+        if (share >= 100)
+            await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:100", $"Budget überschritten: {category.Name}",
+                $"{Money(spent)} von {Money(budget)} im {monthName}, {Money(spent - budget)} darüber.", "/", ct);
+        else if (share >= 80 && isCurrent && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
+            await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:80", $"Budget fast ausgeschöpft: {category.Name}",
+                $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
+    }
+
+    /// <summary>Debits split into groups whose neighbours are at most <see cref="DuplicateWindowDays"/> apart.</summary>
+    private static List<List<Debit>> Groups(IEnumerable<Debit> debits)
+    {
+        var groups = new List<List<Debit>>();
+        foreach (var d in debits.OrderBy(o => o.BookingDate).ThenBy(o => o.Id))
+        {
+            if (groups.Count > 0 && d.BookingDate.DayNumber - groups[^1][^1].BookingDate.DayNumber <= DuplicateWindowDays) groups[^1].Add(d);
+            else groups.Add([d]);
+        }
+        return groups;
     }
 
     private async Task PricesAsync(List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)

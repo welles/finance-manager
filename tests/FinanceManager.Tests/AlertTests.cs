@@ -269,6 +269,52 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_late_booking_checks_last_month_only_for_its_own_category()
+    {
+        await Seed();
+        var food = await Budget("Lebensmittel", 300m); // lowered after June, when it was 500
+        var car = await Budget("Mobilität", 1000m);
+        _server.Time.SetUtcNow(new DateTimeOffset(2026, 7, 1, 8, 0, 0, TimeSpan.Zero));
+        await Add("REWE", 400_00, "2026-06-10", LongAgo, food);
+        await Add("Aral", 60_00, "2026-06-30", _server.Time.GetUtcNow(), car); // late, but another category
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task A_merchant_that_double_charged_before_is_reported_again()
+    {
+        await Seed();
+        // Twice before, both reported back then.
+        var march = await Add("Shop", 49_99, "2026-03-10", LongAgo);
+        await Add("Shop", 49_99, "2026-03-11", LongAgo);
+        var april = await Add("Shop", 49_99, "2026-04-10", LongAgo);
+        await Add("Shop", 49_99, "2026-04-11", LongAgo);
+        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{march}", "Doppelte Abbuchung?", "…", null);
+        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{april}", "Doppelte Abbuchung?", "…", null);
+        var june = await Add("Shop", 49_99, "2026-06-12", Now);
+        await Add("Shop", 49_99, "2026-06-13", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Contains(await Notifications(), n => n.Key == $"duplicate:{june}");
+    }
+
+    [Fact]
+    public async Task Search_matches_an_iban_only_when_it_is_one()
+    {
+        await Seed();
+        await Add(null, 10_00, "2026-06-10", LongAgo, iban: "DE89370400440532013000");
+        await Add("Händler", 20_00, "2026-06-11", LongAgo);
+        var queries = _server.Get<TransactionQueries>();
+
+        Assert.Single(await queries.SearchAsync("DE89 3704 0044 0532 0130 00", 0, 10));
+        Assert.Empty(await queries.SearchAsync("0532", 0, 10)); // a number in an IBAN is no search hit
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();
