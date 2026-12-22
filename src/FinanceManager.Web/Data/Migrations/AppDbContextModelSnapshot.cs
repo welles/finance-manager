@@ -273,6 +273,9 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<int>("CounterpartyId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Joined")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");

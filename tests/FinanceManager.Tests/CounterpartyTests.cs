@@ -82,6 +82,7 @@ public sealed class CounterpartyTests : IAsyncDisposable
         Assert.Contains("Trennen", html);
         Assert.DoesNotContain("Rewe", html);
         Assert.Contains("keine Buchungen (mehr)", await Page("/counterparties/9999"));
+        Assert.Contains("keine Buchungen (mehr)", await Page("/counterparties/0"));
     }
 
     [Fact]
@@ -232,6 +233,24 @@ public sealed class CounterpartyTests : IAsyncDisposable
         Assert.Equal("Supermarkt", await Shown(b));
         await using var db = _server.Db();
         Assert.Empty(await db.FormerNames.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Joined_and_then_called_by_the_other_name_both_stay_one()
+    {
+        var a = await Add("REWE", -3_00);
+        await Add("EDEKA MUELLER", -4_00);
+        await Run();
+        var edeka = await Id("Edeka");
+        await Names.MergeAsync(await Id("Rewe"), edeka);
+
+        Assert.Equal(edeka, await Names.RenameCounterpartyAsync(edeka, "Rewe", false));
+        _model.Names["E-CENTER 12"] = new("Edeka", false, "", true);
+        var b = await Add("EDEKA MUELLER", -5_00);
+        var c = await Add("E-CENTER 12", -6_00);
+        await Run();
+
+        foreach (var booking in new[] { a, b, c }) Assert.Equal("Rewe", await Shown(booking));
     }
 
     [Fact]
