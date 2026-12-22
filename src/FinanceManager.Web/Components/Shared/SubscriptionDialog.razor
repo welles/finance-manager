@@ -5,6 +5,10 @@
         <MudTextField @bind-Value="_name" Label="Wofür ist diese Zahlung?" Variant="Variant.Outlined" Margin="Margin.Dense"
                       MaxLength="NameService.MaxName" Immediate="true" AutoFocus="true"
                       HelperText="@($"An {Payment.Label}. Steht auch als Zweck bei den Buchungen.")" />
+        @if (Payment.Guess is { } guess && guess != _name)
+        {
+            <MudButton Size="Size.Small" Color="Color.Primary" Class="mt-2" OnClick="() => _name = guess">Vielleicht „@guess“?</MudButton>
+        }
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Abbrechen</MudButton>
