@@ -543,6 +543,45 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_habit_in_the_history_of_a_first_sync_is_known()
+    {
+        await Seed();
+        // A new connection: two years come at once, a day ticket every working day among them.
+        for (var day = new DateOnly(2026, 3, 2); day <= new DateOnly(2026, 6, 12); day = day.AddDays(1))
+            if (day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
+                await Add("Verkehrsbetriebe", 22_00, day.ToString("yyyy-MM-dd"), Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task A_number_in_the_middle_of_the_name_is_left_out_of_the_link()
+    {
+        await Seed();
+        await Add("REWE 4711 Markt", 49_99, "2026-06-11", Now);
+        await Add("REWE 4712 Markt", 49_99, "2026-06-12", Now);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("2 × 49,99 € an REWE am 11. Juni und 12. Juni. Bitte prüfen.", "/transactions?q=REWE"), (n.Body, n.Url));
+    }
+
+    [Fact]
+    public async Task Many_days_are_given_as_a_span()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05", "2026-06-08", "2026-06-09" })
+            await Add("Kantine", 25_00, d, Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal("6 × 25,00 € an Kantine vom 2. Juni bis 9. Juni. Bitte prüfen.", Assert.Single(await Notifications()).Body);
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();

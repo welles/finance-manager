@@ -107,7 +107,7 @@ public sealed class AlertService(
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
             await UnusualAsync(debits, fresh, older, ct);
         }
-        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, ct);
+        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, settled, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, fresh.Min(d => d.BookingDate), ct);
     }
@@ -123,9 +123,10 @@ public sealed class AlertService(
         /// "Check24 Vergleichsportal" stays): what bookings under the key have in common, so the link finds them all.</summary>
         private static string Readable(string name)
         {
-            var words = name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
-            while (words.Count > 1 && words[^1].Any(char.IsAsciiDigit)) words.RemoveAt(words.Count - 1);
-            return string.Join(' ', words);
+            // Trailing words with digits removed, the spacing of the rest kept (a search must find the stored text).
+            var trimmed = name.Trim();
+            var cut = System.Text.RegularExpressions.Regex.Replace(trimmed, @"(\s+\S*\d\S*)+$", "");
+            return cut.Length >= 2 ? cut : trimmed;
         }
     }
 
@@ -164,7 +165,8 @@ public sealed class AlertService(
         }
     }
 
-    private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, CancellationToken ct)
+    private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, HashSet<int> settled, DateOnly recentFrom,
+        CancellationToken ct)
     {
         // Keys are duplicate:{first id}:{count}; a group counts as reported by its first booking.
         var reported = (await db.Notifications.AsNoTracking().Where(n => n.Key != null && n.Key.StartsWith("duplicate:"))
@@ -177,7 +179,8 @@ public sealed class AlertService(
             // all at once is no habit of itself): a run of daily tickets is many pairs. Pairs of groups that were
             // reported (a merchant that double-charged) only count from a few on, so a habit that began while alerts
             // were on goes quiet after some days.
-            var groups = Groups(all.Where(o => o.ImportedAt < d.ImportedAt));
+            // On an account's first sync all of it comes at once: there the history before the recent days is known before.
+            var groups = Groups(all.Where(o => o.ImportedAt < d.ImportedAt || (!settled.Contains(d.AccountId) && o.BookingDate < recentFrom)));
             var pairs = groups.Sum(g => g.Count - 1);
             var unreportedPairs = groups.Where(g => !reported.Contains(g.Min(o => o.Id).ToString(CultureInfo.InvariantCulture))).Sum(g => g.Count - 1);
             if (unreportedPairs >= HabitPairs || pairs >= ReportedHabitPairs) continue;
@@ -187,11 +190,18 @@ public sealed class AlertService(
             var same = Groups(all).Single(g => g.Contains(d));
             if (same.Count < 2) continue;
             var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
-            var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
+            var when = days.Count switch
+            {
+                1 => $"am {days[0]}",
+                <= 5 => $"am {string.Join(", ", days[..^1])} und {days[^1]}",
+                _ => $"vom {days[0]} bis {days[^1]}",
+            };
+            // Named and linked by what all the group's names share ("REWE 4711 Markt", "REWE 4712 Markt": "REWE").
+            var label = SharedName(same) ?? d.Label;
             // The count in the key: a group that grows by another debit is reported again, with the new count.
             // Reported again while it grows to three; beyond that a new habit is forming, not news every day.
             await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}:{Math.Min(same.Count, MaxReportedCount)}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
-                $"{same.Count} × {Money(d.Minor)} an {d.Label} {when}. Bitte prüfen.", Search(d.Label), ct);
+                $"{same.Count} × {Money(d.Minor)} an {label} {when}. Bitte prüfen.", Search(label), ct);
         }
     }
 
@@ -230,6 +240,23 @@ public sealed class AlertService(
                 spent == budget
                     ? $"{Money(spent)} von {Money(budget)} im {monthName}: ganz ausgeschöpft."
                     : $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
+    }
+
+    /// <summary>The beginning all names of a group share, up to a whole word; null where they share less than two
+    /// letters or go by IBAN.</summary>
+    private static string? SharedName(List<Debit> group)
+    {
+        if (group[0].Key is not { } key || key.StartsWith("iban:", StringComparison.Ordinal)) return null;
+        var names = group.Select(d => d.Name!.Trim()).ToList();
+        if (names.Distinct().Count() == 1) return null; // one name: the label already fits
+        var length = 0;
+        while (names.All(n => n.Length > length) && names.All(n => n[length] == names[0][length])) length++;
+        var prefix = names[0][..length];
+        // Cut back to a whole word unless every name ends or continues with a space there.
+        if (!names.All(n => n.Length == length || char.IsWhiteSpace(n[length])))
+            prefix = prefix[..Math.Max(0, prefix.LastIndexOf(' '))];
+        prefix = prefix.TrimEnd();
+        return prefix.Count(char.IsLetter) >= 2 ? prefix : null;
     }
 
     /// <summary>Booked before, or the same day and stored before (a deposit and the first instalment on one day).</summary>

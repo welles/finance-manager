@@ -67,7 +67,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
             var looksLikeIban = System.Text.RegularExpressions.Regex.IsMatch(iban, "^[a-z]{2}[0-9]{2}[a-z0-9]{11,30}$");
             query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
                 || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text)
-                || (looksLikeIban && AppDbContext.Lower(t.CounterpartyIban!.Replace(" ", "")) == iban));
+                || (looksLikeIban && AppDbContext.Lower(t.CounterpartyIban!.Replace(" ", "").Replace("-", "").Replace("\u00A0", "")) == iban));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }
