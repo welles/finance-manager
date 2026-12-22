@@ -132,6 +132,35 @@ public sealed class StartDateTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_report_text_from_before_a_change_is_not_shown_until_written_again()
+    {
+        await Seed();
+        await Add("Laden", -20_00, "2026-05-20");
+        await using (var db = _server.Db())
+        {
+            db.Reports.Add(new MonthlyReport { Month = new DateOnly(2026, 5, 1), CreatedAt = _server.Time.GetUtcNow(), Headline = "Alte Zeile", Summary = "Alter Text" });
+            await db.SaveChangesAsync();
+        }
+        var http = _server.CreateClient();
+        async Task<string> Page() => WebUtility.HtmlDecode(await http.GetStringAsync("/reports/2026-05"));
+        Assert.Contains("Alter Text", await Page());
+
+        _server.Time.Advance(TimeSpan.FromMinutes(1));
+        await Service.SetAsync(null); // no change
+        Assert.Contains("Alter Text", await Page());
+        await Service.SetAsync(new DateOnly(2026, 5, 15));
+        var html = await Page();
+        Assert.DoesNotContain("Alter Text", html);
+        Assert.DoesNotContain("Alte Zeile", html);
+        Assert.Contains("Änderung des Startdatums", html);
+
+        _server.Time.Advance(TimeSpan.FromMinutes(1));
+        await using (var db = _server.Db())
+            await db.Reports.ExecuteUpdateAsync(s => s.SetProperty(r => r.CreatedAt, _server.Time.GetUtcNow()).SetProperty(r => r.Summary, "Neuer Text"));
+        Assert.Contains("Neuer Text", await Page());
+    }
+
+    [Fact]
     public async Task Recurring_payments_and_alerts_still_know_the_history()
     {
         await Seed();

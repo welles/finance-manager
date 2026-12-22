@@ -111,6 +111,8 @@ public sealed class ReportService(
         await _lock.WaitAsync(ct);
         try
         {
+            // Before the figures are read: a start date changed while Claude writes makes the text outdated.
+            var started = time.GetUtcNow();
             ReportText? text = null;
             if (writer.IsConfigured)
             {
@@ -132,7 +134,8 @@ public sealed class ReportService(
                 report = new MonthlyReport { Month = month };
                 db.Reports.Add(report);
             }
-            report.CreatedAt = time.GetUtcNow();
+            // An older text that stays keeps its time.
+            if (text is not null || report.Summary is null) report.CreatedAt = started;
             if (complete) report.Complete = true;
             // Without a new text (Claude failed or is not set up) the text there is stays; the figures are worked out when shown.
             if (text is not null)

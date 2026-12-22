@@ -8,6 +8,7 @@
 @inject ReportQueries Queries
 @inject IReportWriter Writer
 @inject CategoryService Categories
+@inject StartDateService StartDates
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @implements IDisposable
@@ -38,7 +39,13 @@ else
     </MudStack>
 
     <MudPaper Class="pa-4 mb-4" Elevation="0" Outlined="true">
-        @if (_report?.Summary is { } summary)
+        @if (_report?.Summary is not null && _outdated)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Der Text stammt von vor der letzten Änderung des Startdatums und passt nicht mehr zu den Zahlen.
+            </MudText>
+        }
+        else if (_report?.Summary is { } summary)
         {
             <MudText Typo="Typo.h6" GutterBottom="true">@_report.Headline</MudText>
             @foreach (var paragraph in summary.Split("\n\n"))
@@ -162,6 +169,9 @@ else
     private DateOnly _month;
     private MonthlyReport? _report;
     private ReportFacts? _facts;
+
+    /// <summary>Written before the start date was changed: its text may tell of bookings no longer shown.</summary>
+    private bool _outdated;
     private bool _writing;
     private string? _error;
 
@@ -187,8 +197,9 @@ else
         var month = _month;
         var report = await Service.GetAsync(month);
         var facts = await Queries.GetFactsAsync(month);
+        var changedAt = await StartDates.GetChangedAtAsync();
         if (month != _month) return;
-        (_report, _facts) = (report, facts);
+        (_report, _facts, _outdated) = (report, facts, report?.CreatedAt < changedAt);
     }
 
     private void Go(DateOnly month) => Navigation.NavigateTo(ReportService.Url(month));
@@ -202,7 +213,7 @@ else
             var month = _month;
             var report = await Service.RewriteAsync(month);
             if (report is null) _error = "Claude konnte den Bericht gerade nicht schreiben. Bitte später noch einmal versuchen.";
-            else if (month == _month) _report = report;
+            else if (month == _month) await LoadAsync();
         }
         finally
         {

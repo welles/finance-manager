@@ -21,16 +21,34 @@ public sealed class StartDateService(IDbContextFactory<AppDbContext> dbFactory, 
     {
         if (date > Today) throw new ArgumentOutOfRangeException(nameof(date), "The start date lies in the future.");
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var setting = await db.Settings.SingleOrDefaultAsync(s => s.Key == StartDate.Key, ct);
-        if (date is not { } d)
-        {
-            if (setting is not null) db.Settings.Remove(setting);
-        }
-        else if (setting is null) db.Settings.Add(new AppSetting { Key = StartDate.Key, Value = StartDate.Text(d) });
-        else setting.Value = StartDate.Text(d);
+        if (await db.GetStartDateAsync(ct) == date) return;
+        await PutAsync(db, StartDate.Key, date is { } d ? StartDate.Text(d) : null, ct);
+        await PutAsync(db, ChangedAtKey, time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture), ct);
         await db.SaveChangesAsync(ct);
         // Open pages load again.
         categories.NotifyChanged();
+    }
+
+    private const string ChangedAtKey = "start-date-changed-at";
+
+    /// <summary>When the date was last changed. Texts written before (monthly reports) speak of other figures than those
+    /// shown now.</summary>
+    public async Task<DateTimeOffset?> GetChangedAtAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var value = await db.Settings.AsNoTracking().Where(s => s.Key == ChangedAtKey).Select(s => s.Value).SingleOrDefaultAsync(ct);
+        return DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : null;
+    }
+
+    private static async Task PutAsync(AppDbContext db, string key, string? value, CancellationToken ct)
+    {
+        var setting = await db.Settings.SingleOrDefaultAsync(s => s.Key == key, ct);
+        if (value is null)
+        {
+            if (setting is not null) db.Settings.Remove(setting);
+        }
+        else if (setting is null) db.Settings.Add(new AppSetting { Key = key, Value = value });
+        else setting.Value = value;
     }
 }
 
