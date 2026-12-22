@@ -75,7 +75,8 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         {
             null => Unknown,
             var key when key.StartsWith("iban:", StringComparison.Ordinal) => WithoutName,
-            _ => NoIban(name!) is WithoutName ? WithoutName : CounterpartyKey.Readable(NoIban(name!)),
+            // Shortened first (trailing numbers, a trailing IBAN with them), then what is left masked.
+            _ => NoIban(name!) is WithoutName ? WithoutName : IbanMask.Mask(CounterpartyKey.Readable(name!)),
         };
         List<CounterpartyTotal> Top(bool outgoing) => bookings
             .Where(b => outgoing ? b.AmountMinor < 0 : b.AmountMinor > 0)

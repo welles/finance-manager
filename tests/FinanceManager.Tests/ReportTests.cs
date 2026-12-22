@@ -260,6 +260,20 @@ public sealed class ReportTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_iban_in_a_name_is_cut_off_at_the_end_and_masked_inside()
+    {
+        await Seed(lastSync: Now);
+        await Add("Max Mustermann DE02 1203 0000 0000 2020 51", -50_00, "2026-06-10", null);
+        await Add("Erika DE89370400440532013000 Muster", -20_00, "2026-06-11", null);
+
+        var facts = await _server.Get<ReportQueries>().GetFactsAsync(June);
+
+        Assert.Equal([("Max Mustermann", true), ("Erika [IBAN] Muster", false)], facts.TopExpenses.Select(t => (t.Name, t.Searchable)));
+        Assert.DoesNotContain("DE89", ClaudeReportWriter.Prompt(facts));
+        Assert.DoesNotContain("DE02", ClaudeReportWriter.Prompt(facts));
+    }
+
+    [Fact]
     public async Task A_connection_that_expired_after_the_due_sync_still_gets_its_report()
     {
         await Seed(lastSync: Now);
