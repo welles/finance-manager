@@ -1,0 +1,292 @@
+using System.Net;
+using FinanceManager.Web.Data;
+using FinanceManager.Web.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace FinanceManager.Tests;
+
+/// <summary>Plays Claude: names by the bank's counterparty or, first, its purpose.</summary>
+public sealed class FakeNamingModel : INamingModel
+{
+    public bool IsConfigured { get; set; } = true;
+    public Dictionary<string, BookingName> Names { get; } = [];
+    public Dictionary<string, SubscriptionTitle> Titles { get; } = [];
+    public List<IReadOnlyList<NamingItem>> Requests { get; } = [];
+    public List<IReadOnlyList<SubscriptionItem>> SubscriptionRequests { get; } = [];
+    public HashSet<string> Unanswerable { get; } = [];
+    public Func<Task>? WhileAsking { get; set; }
+
+    public async Task<IReadOnlyDictionary<int, BookingName>> NameBookingsAsync(IReadOnlyList<string> counterparties, IReadOnlyList<NamingItem> items,
+        CancellationToken ct)
+    {
+        Requests.Add(items);
+        if (WhileAsking is { } during) await during();
+        if (items.Any(i => Unanswerable.Contains(i.Counterparty ?? ""))) throw new ClassifierAnswerException("declined");
+        return items.Select(i => (i.Id, Name: Names.GetValueOrDefault(i.Purpose ?? "") ?? Names.GetValueOrDefault(i.Counterparty ?? "")))
+            .Where(i => i.Name is not null).ToDictionary(i => i.Id, i => i.Name!);
+    }
+
+    public Task<IReadOnlyDictionary<int, SubscriptionTitle>> NameSubscriptionsAsync(IReadOnlyList<SubscriptionItem> items, CancellationToken ct)
+    {
+        SubscriptionRequests.Add(items);
+        return Task.FromResult<IReadOnlyDictionary<int, SubscriptionTitle>>(
+            items.Where(i => Titles.ContainsKey(i.Counterparty)).ToDictionary(i => i.Id, i => Titles[i.Counterparty]));
+    }
+}
+
+public sealed class NamingTests : IAsyncDisposable
+{
+    // The test server's clock: 15 June 2026.
+    private readonly FakeNamingModel _model = new();
+    private readonly TestServer _server;
+    private Account? _giro;
+    private int _n;
+
+    public NamingTests() => _server = new TestServer(services: s => s.Replace(ServiceDescriptor.Singleton<INamingModel>(_model)));
+
+    private Namer Namer => _server.Get<Namer>();
+    private NameService Names => _server.Get<NameService>();
+
+    [Fact]
+    public async Task Different_spellings_and_ibans_become_one_counterparty_and_the_banks_texts_stay()
+    {
+        _model.Names["EDEKA MUELLER SAGT DANKE 12"] = new("Edeka", false, "Einkauf", true);
+        _model.Names["E-CENTER NORD"] = new("edeka", false, "", true);
+        var a = await Add("EDEKA MUELLER SAGT DANKE 12", "Kartenzahlung", -10_00, iban: "DE89370400440532013000");
+        var b = await Add("E-CENTER NORD", "Karte 2", -20_00, iban: "DE02120300000000202051");
+
+        await Namer.RunAsync();
+
+        var (first, second) = (await Get(a), await Get(b));
+        Assert.Equal(first.CounterpartyId, second.CounterpartyId);
+        Assert.Equal(("Edeka", "Einkauf"), (first.ShownName, first.ShownPurpose));
+        Assert.Equal(("EDEKA MUELLER SAGT DANKE 12", "Kartenzahlung"), (first.CounterpartyName, first.RemittanceInformation));
+        Assert.Equal("Karte 2", second.ShownPurpose); // nothing better known
+        // Shown on the page, found by both names, asked only once.
+        Assert.Contains("Edeka", WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/transactions")));
+        var queries = _server.Get<TransactionQueries>();
+        Assert.Equal(2, (await queries.SearchAsync("edeka", 0, 10)).Count);
+        Assert.Single(await queries.SearchAsync("e-center", 0, 10));
+        await Namer.RunAsync();
+        Assert.Single(_model.Requests);
+    }
+
+    [Fact]
+    public async Task A_known_spelling_keeps_its_counterparty_and_names_pending_bookings()
+    {
+        _model.Names["REWE 1"] = new("Rewe", false, "Einkauf", true);
+        _model.Names["REWE 2"] = new("Rewe Markt", false, "Einkauf", true);
+        await Add("REWE 1", null, -10_00);
+        await Namer.RunAsync();
+        var later = await Add("REWE 2", null, -11_00);
+        var pending = await Add("REWE 3", null, -12_00, pending: true);
+
+        await Namer.RunAsync();
+
+        Assert.Equal("Rewe", (await Get(later)).ShownName);
+        Assert.Equal("Rewe", (await Get(pending)).ShownName);
+        Assert.Equal("Rewe", Assert.Single(_model.Requests[1]).Known); // the pending one was not asked for
+    }
+
+    [Fact]
+    public async Task Merchants_behind_a_payment_service_are_told_apart_and_guesses_are_not_learnt()
+    {
+        _model.Names["Spotify"] = new("Spotify", false, "Musik-Abo", true);
+        _model.Names["Steam"] = new("Steam", false, "Spiel", true);
+        _model.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        var spotify = await Add("PayPal Europe", "Spotify", -10_00);
+        var steam = await Add("PayPal Europe", "Steam", -20_00);
+        var unsure = await Add("XY 77", null, -3_00);
+
+        await Namer.RunAsync();
+
+        Assert.Equal(("Spotify", "Steam"), ((await Get(spotify)).ShownName, (await Get(steam)).ShownName));
+        Assert.Equal(("Kiosk am Eck", true), ((await Get(unsure)).ShownName, (await Get(unsure)).NamingUnsure));
+        await using var db = _server.Db();
+        Assert.Empty(await db.CounterpartyAliases.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_correction_goes_for_the_spelling_and_is_never_overwritten()
+    {
+        _model.Names["EDEKA MUELLER"] = new("Edeka Müller", false, "Einkauf", true);
+        var a = await Add("EDEKA MUELLER", "K1", -10_00);
+        var b = await Add("EDEKA MUELLER", "K2", -11_00);
+        await Namer.RunAsync();
+
+        await Names.SaveAsync(a, "Edeka", "Wocheneinkauf");
+        var c = await Add("EDEKA MUELLER", "K3", -12_00);
+        await Namer.RunAsync();
+
+        Assert.Equal(("Edeka", "Wocheneinkauf", NamingSource.User), ((await Get(a)).ShownName, (await Get(a)).ShownPurpose, (await Get(a)).NamingSource));
+        Assert.Equal(("Edeka", "Einkauf"), ((await Get(b)).ShownName, (await Get(b)).ShownPurpose));
+        Assert.Equal("Edeka", (await Get(c)).ShownName);
+        await using var db = _server.Db();
+        Assert.Equal("Edeka", (await db.Counterparties.SingleAsync()).Name); // the old one is gone
+    }
+
+    [Fact]
+    public async Task What_the_user_enters_while_Claude_is_asked_stays()
+    {
+        _model.Names["ALDI"] = new("Aldi", false, "Einkauf", true);
+        var id = await Add("ALDI", null, -10_00);
+        _model.WhileAsking = () => Names.SaveAsync(id, "Aldi Süd", "Getränke");
+
+        await Namer.RunAsync();
+
+        Assert.Equal(("Aldi Süd", "Getränke"), ((await Get(id)).ShownName, (await Get(id)).ShownPurpose));
+        await using var db = _server.Db();
+        Assert.Equal("Aldi Süd", (await db.Counterparties.SingleAsync()).Name);
+    }
+
+    [Fact]
+    public async Task A_booking_Claude_cannot_answer_keeps_the_banks_text_and_does_not_hold_up_the_others()
+    {
+        _model.Names["REWE"] = new("Rewe", false, "Einkauf", true);
+        _model.Unanswerable.Add("BAD");
+        var bad = await Add("BAD", null, -10_00);
+        var good = await Add("REWE", null, -10_00);
+
+        await Namer.RunAsync();
+        var requests = _model.Requests.Count;
+        await Namer.RunAsync();
+
+        Assert.Equal(("BAD", "Rewe"), ((await Get(bad)).ShownName, (await Get(good)).ShownName));
+        Assert.Equal(requests, _model.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Only_bookings_from_the_start_date_on_are_sent()
+    {
+        await Add("ALT", null, -10_00, "2026-03-01");
+        await Add("NEU", null, -10_00, "2026-06-01");
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 4, 1));
+
+        await Namer.RunAsync();
+
+        Assert.Equal(["NEU"], _model.Requests.Single().Select(i => i.Counterparty));
+    }
+
+    [Fact]
+    public async Task Recurring_payments_get_a_name_that_survives_a_price_rise_and_a_correction_wins()
+    {
+        _model.Names["ANTHROPIC* CLAUDE SUB"] = new("Anthropic", false, "Claude", true);
+        _model.Titles["Anthropic"] = new("Claude-Abo", "Claude Code");
+        foreach (var date in new[] { "2026-02-10", "2026-03-10", "2026-04-10" }) await Add("ANTHROPIC* CLAUDE SUB", null, -18_00, date);
+        await Namer.RunAsync();
+        var last = await Add("ANTHROPIC* CLAUDE SUB", null, -20_00, "2026-05-10");
+        await Namer.RunAsync();
+
+        var recurring = _server.Get<RecurringPayments>();
+        var payment = Assert.Single(await recurring.FindAsync());
+        Assert.Equal(("Claude-Abo", "Anthropic", 20m), (payment.Title, payment.Label, payment.LastAmount));
+        Assert.Single(_model.SubscriptionRequests);
+        Assert.Equal("Claude-Abo", (await Get(last)).ShownPurpose);
+        await using (var db = _server.Db())
+        {
+            var stored = await db.SubscriptionNames.SingleAsync();
+            Assert.Equal((20_00L, "Claude Code"), (stored.AmountMinor, stored.Guess));
+        }
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/recurring"));
+        Assert.Contains("Claude-Abo", html);
+        Assert.Contains("Anthropic · monatlich", html);
+
+        await Names.RenameSubscriptionAsync(payment, "Claude Code");
+        await Namer.RunAsync();
+        Assert.Equal("Claude Code", (await recurring.FindAsync()).Single().Title);
+        Assert.Equal("Claude Code", (await Get(last)).ShownPurpose);
+    }
+
+    [Fact]
+    public async Task Chat_and_alerts_use_the_names()
+    {
+        _model.Names["ANTHROPIC* CLAUDE SUB"] = new("Anthropic", false, "Claude", true);
+        _model.Titles["Anthropic"] = new("Claude-Abo", "");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("ANTHROPIC* CLAUDE SUB", null, -18_00, date);
+        await Namer.RunAsync();
+        await Add("ANTHROPIC* CLAUDE SUB", null, -21_00, "2026-06-14");
+        await Namer.RunAsync();
+
+        var recurring = await _server.Get<FinanceManager.Web.Services.Chat.ChatTools>()
+            .RunAsync("recurring_payments", System.Text.Json.JsonSerializer.SerializeToElement(new { }), default);
+        await _server.Get<FinanceManager.Web.Notifications.AlertService>().CheckAsync();
+
+        Assert.Contains("\"name\":\"Claude-Abo\",\"counterparty\":\"Anthropic\"", recurring);
+        await using var db = _server.Db();
+        Assert.Contains("Claude-Abo kostet jetzt 21,00 € statt 18,00 €.", await db.Notifications.Select(n => n.Body).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Transfers_are_left_out_and_nothing_is_asked_without_a_key()
+    {
+        var id = await Add("Ich", "Sparen", -100_00);
+        await using (var db = _server.Db())
+            await db.Transactions.ExecuteUpdateAsync(s => s.SetProperty(t => t.TransferAccountId, _giro!.Id));
+        await Namer.RunAsync();
+        _model.IsConfigured = false;
+        await Add("REWE", null, -10_00);
+        await Namer.RunAsync();
+
+        Assert.Empty(_model.Requests);
+        Assert.Equal(NamingSource.None, (await Get(id)).NamingSource);
+    }
+
+    [Fact]
+    public void Two_contracts_at_one_counterparty_keep_their_own_names()
+    {
+        static RecurringPayment Payment(decimal amount) => new("HUK", null, Interval.Monthly, amount, default, default, 3, null, "huk");
+        var (car, home) = (Payment(52m), Payment(48m));
+        SubscriptionName[] names =
+        [
+            new() { Id = 1, CounterpartyKey = "huk", AmountMinor = 50_00, Name = "Kfz" },
+            new() { Id = 2, CounterpartyKey = "huk", AmountMinor = 47_00, Name = "Hausrat" },
+            new() { Id = 3, CounterpartyKey = "andere", AmountMinor = 52_00, Name = "Falsch" },
+        ];
+
+        var match = RecurringPayments.Match([car, home], names);
+
+        Assert.Equal(("Kfz", "Hausrat"), (match[car].Name, match[home].Name));
+    }
+
+    [Fact]
+    public void Ibans_never_leave_the_server()
+    {
+        const string iban = "DE89370400440532013000";
+        var prompt = ClaudeNamingModel.BookingPrompt([iban], [new NamingItem(1, -1m, "Max " + iban, "Miete " + iban, null, null)])
+            + ClaudeNamingModel.SubscriptionPrompt([new SubscriptionItem(0, iban, ["Text " + iban], 1m, Interval.Monthly, null)])
+            + ClaudeCategoryClassifier.Prompt([], [new ClassificationItem(1, -1m, iban, "Miete " + iban, null)]);
+        Assert.DoesNotContain(iban, prompt);
+        Assert.Contains("Miete", prompt);
+    }
+
+    private async Task<Transaction> Get(int id)
+    {
+        await using var db = _server.Db();
+        return await db.Transactions.AsNoTracking().Include(t => t.Counterparty).SingleAsync(t => t.Id == id);
+    }
+
+    private async Task<int> Add(string counterparty, string? purpose, long minor, string date = "2026-06-10", string? iban = null, bool pending = false)
+    {
+        await using var db = _server.Db();
+        if (_giro is null)
+        {
+            _giro = new Account { IdentificationHash = "g", Currency = "EUR", Name = "Girokonto" };
+            db.Accounts.Add(_giro);
+            await db.SaveChangesAsync();
+        }
+        var t = new Transaction
+        {
+            AccountId = _giro.Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = minor, BookingDate = DateOnly.Parse(date),
+            CounterpartyName = counterparty, CounterpartyIban = iban, RemittanceInformation = purpose,
+            ImportedAt = new DateTimeOffset(DateOnly.Parse(date), new TimeOnly(5, 0), TimeSpan.Zero),
+            Status = pending ? TransactionStatus.Pending : TransactionStatus.Booked,
+        };
+        db.Transactions.Add(t);
+        await db.SaveChangesAsync();
+        return t.Id;
+    }
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}

@@ -146,7 +146,78 @@ public sealed class Transaction
     /// <summary>Who set <see cref="CategoryId"/>; a choice of the user is never overwritten.</summary>
     public CategorySource CategorySource { get; set; }
 
+    /// <summary>Who this really is (see <see cref="Counterparty"/>); null while not recognised.</summary>
+    public int? CounterpartyId { get; set; }
+    public Counterparty? Counterparty { get; set; }
+
+    /// <summary>What it was for, in readable words; the bank's text stays in <see cref="RemittanceInformation"/>.</summary>
+    public string? DisplayPurpose { get; set; }
+
+    /// <summary>Who set the counterparty and the purpose; what the user entered is never overwritten.</summary>
+    public NamingSource NamingSource { get; set; }
+
+    /// <summary>Claude was not sure about the names: for the user to look at.</summary>
+    public bool NamingUnsure { get; set; }
+
     public decimal Amount => AmountMinor / 100m;
+
+    /// <summary>The counterparty as shown: the recognised one, else as the bank wrote it.</summary>
+    public string ShownName => Counterparty?.Name ?? CounterpartyName ?? BankTransactionCode ?? "Unbekannt";
+
+    public string? ShownPurpose => DisplayPurpose ?? RemittanceInformation;
+}
+
+public enum NamingSource
+{
+    /// <summary>Claude was not asked yet.</summary>
+    None,
+    Ai,
+    User,
+}
+
+/// <summary>A company or person the user exchanges money with, however the bank spells it and whatever IBANs it uses:
+/// all EDEKA markets are one.</summary>
+public sealed class Counterparty
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+    public bool IsPerson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>A spelling that is known to be a counterparty: further bookings with it need no question to Claude.</summary>
+public sealed class CounterpartyAlias
+{
+    public int Id { get; set; }
+
+    /// <summary>See <see cref="Services.CounterpartyKey"/>.</summary>
+    public required string Key { get; set; }
+
+    public int CounterpartyId { get; set; }
+    public Counterparty Counterparty { get; set; } = null!;
+
+    /// <summary>Set by the user's correction.</summary>
+    public bool ByUser { get; set; }
+}
+
+/// <summary>What a recurring payment is for ("Claude-Abo"). The payments themselves are found anew each time (see
+/// <see cref="Services.RecurringPayments"/>); this belongs to the one with the same counterparty and the closest amount.</summary>
+public sealed class SubscriptionName
+{
+    public int Id { get; set; }
+
+    /// <summary>See <see cref="Services.CounterpartyKey"/>.</summary>
+    public required string CounterpartyKey { get; set; }
+
+    /// <summary>The last amount seen, in cents: follows price changes.</summary>
+    public long AmountMinor { get; set; }
+
+    public required string Name { get; set; }
+
+    /// <summary>A more precise guess Claude is not sure about, for the user to look at.</summary>
+    public string? Guess { get; set; }
+
+    public bool ByUser { get; set; }
 }
 
 public enum CategorySource

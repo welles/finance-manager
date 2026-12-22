@@ -95,8 +95,9 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
             {
                 id = i.Id,
                 amount = i.Amount.ToString("0.00", CultureInfo.InvariantCulture),
-                counterparty = i.Counterparty,
-                purpose = i.Purpose is { Length: > 300 } p ? p[..300] : i.Purpose,
+                // IBANs stay on the server; masked before cutting, so that none is left in part.
+                counterparty = i.Counterparty is { } name ? IbanMask.Mask(name) : null,
+                purpose = NamingText.Clean(i.Purpose),
                 kind = i.BankCode,
             })).Append('\n');
         }

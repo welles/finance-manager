@@ -78,7 +78,7 @@ public sealed class AlertService(
         // Debits of the last year and a bit; the new ones among them are what alerts look at.
         var debits = await db.Transactions.AsNoTracking()
             .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= historyFrom)
-            .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban, t.CategoryId))
+            .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban, t.CategoryId, t.Counterparty!.Name))
             .ToListAsync(ct);
         // New: fetched in the last days and booked in the last two weeks. For an account that had bookings before (not
         // its first sync), also older ones fetched now: a sync that failed for weeks (consent expired, bank limits)
@@ -118,11 +118,11 @@ public sealed class AlertService(
     }
 
     private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban,
-        int? CategoryId)
+        int? CategoryId, string? Shown)
     {
         public string? Key => CounterpartyKey.For(Name, Iban);
         /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
-        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : CounterpartyKey.Readable(Name!)) : "Unbekannt";
+        public string Label => Shown ?? (Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : CounterpartyKey.Readable(Name!)) : "Unbekannt");
     }
 
     private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
@@ -241,7 +241,7 @@ public sealed class AlertService(
     /// letters or go by IBAN.</summary>
     private static string? SharedName(List<Debit> group)
     {
-        if (group[0].Key is not { } key || key.StartsWith("iban:", StringComparison.Ordinal)) return null;
+        if (group[0].Shown is not null || group[0].Key is not { } key || key.StartsWith("iban:", StringComparison.Ordinal)) return null;
         var names = group.Select(d => d.Name!.Trim()).ToList();
         if (names.Distinct().Count() == 1) return null; // one name: the label already fits
         var length = 0;
@@ -283,7 +283,7 @@ public sealed class AlertService(
                 .OrderBy(d => d.BookingDate).ThenBy(d => d.Id).FirstOrDefault();
             if (first is null || !freshIds.Contains(first.Id)) continue;
             await notifications.NotifyAsync($"price:{p.Counterparty}:{minor}", "Preiserhöhung",
-                $"{p.Label} kostet jetzt {Format.Money(p.LastAmount)} statt {Format.Money(p.PreviousAmount!.Value)}.", "/recurring", ct);
+                $"{p.ShownTitle} kostet jetzt {Format.Money(p.LastAmount)} statt {Format.Money(p.PreviousAmount!.Value)}.", "/recurring", ct);
         }
     }
 

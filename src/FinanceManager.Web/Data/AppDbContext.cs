@@ -12,6 +12,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppSetting> Settings => Set<AppSetting>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<CategoryRule> CategoryRules => Set<CategoryRule>();
+    public DbSet<Counterparty> Counterparties => Set<Counterparty>();
+    public DbSet<CounterpartyAlias> CounterpartyAliases => Set<CounterpartyAlias>();
+    public DbSet<SubscriptionName> SubscriptionNames => Set<SubscriptionName>();
     public DbSet<MonthlyReport> Reports => Set<MonthlyReport>();
 
     /// <summary>Unicode-aware lower case in queries (see <see cref="SqliteFunctions"/>).</summary>
@@ -53,7 +56,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasOne(t => t.TransferAccount).WithMany().HasForeignKey(t => t.TransferAccountId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(t => t.Category).WithMany().HasForeignKey(t => t.CategoryId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(t => t.CategoryId);
+            e.HasOne(t => t.Counterparty).WithMany().HasForeignKey(t => t.CounterpartyId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(t => t.DisplayPurpose).HasMaxLength(200);
+            // Bookings from before the names existed.
+            e.Property(t => t.NamingSource).HasDefaultValue(NamingSource.None);
             e.Ignore(t => t.Amount);
+            e.Ignore(t => t.ShownName);
+            e.Ignore(t => t.ShownPurpose);
         });
         model.Entity<PushSubscription>(e =>
         {
@@ -79,6 +88,25 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("category_rules");
             e.HasIndex(r => new { r.Counterparty, r.Incoming }).IsUnique();
             e.HasOne(r => r.Category).WithMany().OnDelete(DeleteBehavior.Cascade);
+        });
+        model.Entity<Counterparty>(e =>
+        {
+            e.ToTable("counterparties");
+            e.HasIndex(c => c.Name).IsUnique();
+            e.Property(c => c.Name).HasMaxLength(100);
+        });
+        model.Entity<CounterpartyAlias>(e =>
+        {
+            e.ToTable("counterparty_aliases");
+            e.HasIndex(a => a.Key).IsUnique();
+            e.HasOne(a => a.Counterparty).WithMany().OnDelete(DeleteBehavior.Cascade);
+        });
+        model.Entity<SubscriptionName>(e =>
+        {
+            e.ToTable("subscription_names");
+            e.HasIndex(s => s.CounterpartyKey);
+            e.Property(s => s.Name).HasMaxLength(100);
+            e.Property(s => s.Guess).HasMaxLength(100);
         });
         model.Entity<MonthlyReport>(e =>
         {

@@ -48,7 +48,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
             connection?.LastSyncAt, connection is not null, start);
     }
 
-    /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose.</summary>
+    /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose, as shown and as the bank wrote them.</summary>
     /// <param name="categoryId">A category, or <see cref="WithoutCategory"/> for bookings without one (transfers aside).</param>
     public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, int? accountId = null,
         int? categoryId = null, CancellationToken ct = default)
@@ -69,13 +69,15 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
             var looksLikeIban = System.Text.RegularExpressions.Regex.IsMatch(iban, "^[a-z]{2}[0-9]{2}[a-z0-9]{11,30}$");
             query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
                 || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text)
+                || AppDbContext.Lower(t.Counterparty!.Name)!.Contains(text)
+                || AppDbContext.Lower(t.DisplayPurpose)!.Contains(text)
                 || (looksLikeIban && AppDbContext.Lower(t.CounterpartyIban!.Replace(" ", "").Replace("-", "").Replace("\u00A0", "")) == iban));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }
 
     private static IQueryable<Transaction> Latest(AppDbContext db, DateOnly? start) =>
-        db.Transactions.From(start).AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category)
+        db.Transactions.From(start).AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category).Include(t => t.Counterparty)
             .OrderByDescending(t => t.Status == TransactionStatus.Pending)
             .ThenByDescending(t => t.BookingDate)
             .ThenByDescending(t => t.Id);
