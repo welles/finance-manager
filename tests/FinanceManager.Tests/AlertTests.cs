@@ -219,6 +219,56 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_monthly_payment_debited_twice_is_reported()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-03-01", "2026-04-01", "2026-05-01" }) await Add("Vermieter", 900_00, d, LongAgo);
+        var first = await Add("Vermieter", 900_00, "2026-06-01", Now.AddDays(-1));
+        await Add("Vermieter", 900_00, "2026-06-02", Now);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(($"duplicate:{first}", "Doppelte Abbuchung?"), (n.Key, n.Title));
+    }
+
+    [Fact]
+    public async Task A_transfer_to_an_own_account_not_linked_yet_is_no_payment()
+    {
+        await Seed();
+        await using (var db = _server.Db())
+        {
+            // Earlier transfers to the Tagesgeld, linked.
+            db.Transactions.Add(new Transaction
+            {
+                AccountId = _giro.Id, ExternalId = "t1", Currency = "EUR", AmountMinor = -1000_00, BookingDate = new DateOnly(2026, 5, 2),
+                CounterpartyName = "Rücklagen", TransferAccountId = _other.Id, ImportedAt = LongAgo, UpdatedAt = LongAgo,
+            });
+            await db.SaveChangesAsync();
+        }
+        // Today's, its credit not fetched yet.
+        await Add("Rücklagen", 1000_00, "2026-06-14", Now);
+        await Add("Rücklagen", 1000_00, "2026-06-15", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task A_blank_name_goes_by_the_iban_in_text_and_link()
+    {
+        await Seed();
+        await Add("  ", 600_00, "2026-06-14", Now, iban: "DE89370400440532013000");
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("600,00 € an DE89370400440532013000 am 14. Juni, zum ersten Mal an diese Gegenpartei.", "/transactions?q=DE89370400440532013000"),
+            (n.Body, n.Url));
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();

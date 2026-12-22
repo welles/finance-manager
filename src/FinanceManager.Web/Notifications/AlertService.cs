@@ -45,8 +45,9 @@ public sealed class AlertService(
 
     internal const int DuplicateWindowDays = 3;
 
-    /// <summary>Paid that amount there this often before the recent days: a habit, not a double debit.</summary>
-    internal const int HabitCount = 3;
+    /// <summary>That amount was paid there twice within a few days this often before: a habit (day tickets), not a
+    /// double debit. A monthly payment that comes twice is never a habit.</summary>
+    internal const int HabitCount = 2;
 
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
 
@@ -68,6 +69,12 @@ public sealed class AlertService(
             .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban))
             .ToListAsync(ct);
         var fresh = debits.Where(d => d.BookingDate >= recentFrom && d.ImportedAt >= newSince).ToList();
+        // Counterparties that are own accounts: a transfer whose other side is not fetched yet is not linked yet, but
+        // is no payment to anybody.
+        var transferPartners = (await db.Transactions.AsNoTracking().Where(t => t.TransferAccountId != null && t.AmountMinor < 0)
+                .Select(t => new { t.CounterpartyName, t.CounterpartyIban }).Distinct().ToListAsync(ct))
+            .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
+        fresh = fresh.Where(d => d.Key is null || !transferPartners.Contains(d.Key)).ToList();
 
         if (enabled.Contains(AlertKind.Unusual))
         {
@@ -86,7 +93,8 @@ public sealed class AlertService(
     private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban)
     {
         public string? Key => CounterpartyKey.For(Name, Iban);
-        public string Label => Name ?? Iban ?? "Unbekannt";
+        /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
+        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : Name!.Trim()) : "Unbekannt";
     }
 
     private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
@@ -129,7 +137,9 @@ public sealed class AlertService(
         {
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
             // A habit (the same day ticket again and again) is no double debit: that amount was paid there often before.
-            if (all.Count(o => o.BookingDate < chainFrom) >= HabitCount) continue;
+            var earlier = all.Where(o => o.BookingDate < chainFrom).OrderBy(o => o.BookingDate).ToList();
+            var closePairs = earlier.Zip(earlier.Skip(1)).Count(p => p.Second.BookingDate.DayNumber - p.First.BookingDate.DayNumber <= DuplicateWindowDays);
+            if (closePairs >= HabitCount) continue;
             // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group), recent ones
             // only: one alert per group, keyed by its first booking, with the real count.
             var candidates = all.Where(o => o.BookingDate >= chainFrom).ToList();
