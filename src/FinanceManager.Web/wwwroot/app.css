@@ -55,6 +55,13 @@ html, body {
 .fm-day { font-weight: 500; text-transform: none; line-height: 20px; padding-top: 14px !important; padding-bottom: 2px !important; color: var(--mud-palette-text-secondary); }
 .fm-transaction { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
 .fm-transaction-text { flex: 1; min-width: 0; }
+/* Income, expense or transfer: told apart by the arrow as well as the color. */
+.fm-direction { --tone: var(--mud-palette-text-secondary); display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px;
+  border-radius: 50%; color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.fm-direction-in { --tone: var(--mud-palette-success); }
+.fm-direction-out { --tone: #c4501b; }
+.fm-dark .fm-direction-out { --tone: #f08a5d; }
+.fm-direction-transfer { --tone: var(--mud-palette-secondary); }
 .fm-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fm-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
 .fm-amount-in { color: var(--mud-palette-success); }

@@ -47,6 +47,37 @@ public sealed class TransactionPagesTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Bookings_are_marked_as_income_expense_or_transfer_with_the_purpose_before_the_account()
+    {
+        await Seed(("Arbeitgeber GmbH", "Gehalt", 2500_00, "2026-06-01"), ("REWE", "Einkauf", -10_00, "2026-06-02"),
+            ("Ich", "Sparen", -300_00, "2026-06-03"));
+        await using (var db = _server.Db())
+        {
+            var savings = new Account { IdentificationHash = "s", Currency = "EUR", Name = "Tagesgeld", Kind = AccountKind.Savings };
+            db.Accounts.Add(savings);
+            db.Transactions.Single(t => t.CounterpartyName == "Ich").TransferAccount = savings;
+            await db.SaveChangesAsync();
+        }
+
+        var html = System.Net.WebUtility.HtmlDecode(await _http.GetStringAsync("/transactions"));
+
+        // Newest first: each mark stands in front of its booking.
+        var parts = html.Split("class=\"fm-direction ")[1..];
+        Assert.Equal(3, parts.Length);
+        foreach (var (part, mark, label, text) in new[]
+                 {
+                     (parts[0], "fm-direction-transfer", "Umbuchung", "Sparen · Girokonto"),
+                     (parts[1], "fm-direction-out", "Ausgabe", "Einkauf · Girokonto"),
+                     (parts[2], "fm-direction-in", "Einnahme", "Gehalt · Girokonto"),
+                 })
+        {
+            Assert.StartsWith(mark + "\"", part);
+            Assert.Contains($"aria-label=\"{label}\"", part);
+            Assert.Contains(text, part);
+        }
+    }
+
+    [Fact]
     public async Task Search_matches_counterparty_and_purpose()
     {
         await Seed(("REWE Markt", "Einkauf", -1_00, "2026-06-10"), ("Stadtwerke", "Abschlag Strom", -2_00, "2026-06-11"),

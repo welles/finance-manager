@@ -18,20 +18,22 @@ else
                 <MudListItem T="string">
                     <div class="@(Editable(t) ? "fm-transaction fm-clickable" : "fm-transaction")" @attributes="ButtonAttributes(t)"
                          @onclick="() => Edit(t)" @onkeydown="e => KeyDown(e, t)">
+                        @{ var (kind, icon, label) = Direction(t); }
+                        <div class="@($"fm-direction {kind}")" role="img" aria-label="@label" title="@label">
+                            <MudIcon Icon="@icon" Size="Size.Small" />
+                        </div>
                         <div class="fm-transaction-text">
                             @if (t.TransferAccount is { } other)
                             {
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                                    <MudIcon Icon="@Icons.Material.Outlined.SwapHoriz" Size="Size.Small" Class="mud-text-secondary" />
-                                    <MudText Typo="Typo.body1" Class="fm-ellipsis">Umbuchung @(t.AmountMinor < 0 ? "→" : "←") @other.Label</MudText>
-                                </MudStack>
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">Umbuchung @(t.AmountMinor < 0 ? "→" : "←") @other.Label</MudText>
                             }
                             else
                             {
                                 <MudText Typo="Typo.body1" Class="fm-ellipsis">@(t.CounterpartyName ?? t.BankTransactionCode ?? "Unbekannt")</MudText>
                             }
                             @{
-                                var details = string.Join(" · ", new[] { ShowAccount ? t.Account?.Label : null, t.RemittanceInformation }
+                                // The purpose first: on a phone the end is cut off.
+                                var details = string.Join(" · ", new[] { t.RemittanceInformation, ShowAccount ? t.Account?.Label : null }
                                     .Where(s => !string.IsNullOrEmpty(s)));
                             }
                             @if (details.Length > 0)
@@ -89,6 +91,12 @@ else
             new DialogParameters<CategoryDialog> { { x => x.Transaction, t } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
     }
+
+    /// <summary>The mark in front of a booking: class, icon and its name for tooltips and screen readers.</summary>
+    private static (string Class, string Icon, string Label) Direction(Transaction t) =>
+        t.TransferAccountId is not null ? ("fm-direction-transfer", Icons.Material.Filled.SwapHoriz, "Umbuchung")
+        : t.AmountMinor > 0 ? ("fm-direction-in", Icons.Material.Filled.SouthWest, "Einnahme")
+        : ("fm-direction-out", Icons.Material.Filled.NorthEast, "Ausgabe");
 
     private static string AmountClass(Transaction t) =>
         t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in";
