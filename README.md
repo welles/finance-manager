@@ -41,6 +41,8 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       (refunds subtracted, 3-month average); monthly budgets per category as meters; 12-month income vs expenses.
       Charts are plain HTML/SVG (labels keep their size on phones), with hover/focus tooltips, a table view each and
       selected dark colours; transfers between own accounts are left out everywhere
+- [x] **Start date** (settings): earlier bookings are neither shown nor summed up nor sent to Claude anywhere in the app;
+      they stay stored, so transfers, recurring payments and unusual amounts are still recognised with the history
 - [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes

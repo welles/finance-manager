@@ -55,9 +55,10 @@ public sealed class ReportService(
             var synced = await db.Connections.AsNoTracking()
                 .AnyAsync(c => c.LastSyncAt >= due, ct);
             if (!synced) return;
-            if (!await db.Transactions.AnyAsync(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end, ct)) return;
+            var start = await db.GetStartDateAsync(ct);
+            if (!await db.Transactions.From(start).AnyAsync(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end, ct)) return;
             // Sorting the bookings may have stopped for a sync; the figures by category wait for it, but not forever.
-            if (classifier.IsConfigured && today.Day < GiveUpDay && await db.Transactions.AnyAsync(t => t.CategorySource == CategorySource.None
+            if (classifier.IsConfigured && today.Day < GiveUpDay && await db.Transactions.From(start).AnyAsync(t => t.CategorySource == CategorySource.None
                     && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= month && t.BookingDate < end, ct))
                 return;
             report = await WriteAsync(month, allowWithoutText: today.Day >= GiveUpDay, complete: true, ct);
@@ -81,7 +82,7 @@ public sealed class ReportService(
     public async Task<List<DateOnly>> GetMonthsAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var first = await db.Transactions.Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
+        var first = await db.Transactions.From(await db.GetStartDateAsync(ct)).Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
         if (first is not { } f) return [];
         var months = new List<DateOnly>();
         for (var m = LastMonth; m >= new DateOnly(f.Year, f.Month, 1); m = m.AddMonths(-1)) months.Add(m);

@@ -86,8 +86,10 @@ public sealed class AlertService(
         var settled = (await db.Transactions.AsNoTracking().GroupBy(t => t.AccountId)
                 .Select(g => new { Account = g.Key, First = g.Min(t => t.ImportedAt) }).ToListAsync(ct))
             .Where(a => a.First < newSince).Select(a => a.Account).ToHashSet();
+        // Earlier bookings only serve for comparison.
+        var start = await db.GetStartDateAsync(ct);
         var catchUpFrom = today.AddDays(-CatchUpDays);
-        var fresh = debits.Where(d => d.ImportedAt >= newSince
+        var fresh = debits.Where(d => d.ImportedAt >= newSince && (start is null || d.BookingDate >= start)
             && (d.BookingDate >= recentFrom || (settled.Contains(d.AccountId) && d.BookingDate >= catchUpFrom))).ToList();
         // Counterparties that are own accounts: a transfer whose other side is not fetched yet is not linked yet, but
         // is no payment to anybody. Only where transfers from the same account to that counterparty were linked at
@@ -111,7 +113,7 @@ public sealed class AlertService(
             await UnusualAsync(debits, fresh, older, ct);
         }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, settled, recentFrom, ct);
-        if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
+        if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, start, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(debits, fresh, fresh.Min(d => d.BookingDate), ct);
     }
 
@@ -200,7 +202,7 @@ public sealed class AlertService(
 
     /// <summary>The current month, and the month before while new bookings still land in it (fetched on the 1st,
     /// booked on the 30th): for a past month only the exceeded budget, "still 20 € left" is no news any more.</summary>
-    private async Task BudgetsAsync(AppDbContext db, DateOnly today, List<Debit> fresh, CancellationToken ct)
+    private async Task BudgetsAsync(AppDbContext db, DateOnly today, List<Debit> fresh, DateOnly? start, CancellationToken ct)
     {
         var current = new DateOnly(today.Year, today.Month, 1);
         static DateOnly MonthOf(DateOnly d) => new(d.Year, d.Month, 1);
@@ -209,7 +211,7 @@ public sealed class AlertService(
         var months = fresh.Select(d => MonthOf(d.BookingDate)).Append(current).Distinct();
         foreach (var month in months)
         {
-            var spentBy = await db.Transactions
+            var spentBy = await db.Transactions.From(start)
                 .Where(t => t.CategoryId != null && t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < month.AddMonths(1))
                 .GroupBy(t => t.CategoryId!.Value).Select(g => new { Category = g.Key, Sum = g.Sum(t => t.AmountMinor) })
                 .ToDictionaryAsync(g => g.Category, g => -g.Sum, ct);

@@ -1,0 +1,43 @@
+@using FinanceManager.Web.Services
+@inject StartDateService Service
+@inject ISnackbar Snackbar
+
+<MudCard Outlined="true" Elevation="0">
+    <MudCardHeader>
+        <CardHeaderAvatar>
+            <MudIcon Icon="@Icons.Material.Outlined.Event" Color="Color.Primary" />
+        </CardHeaderAvatar>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6">Startdatum</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Ab wann Buchungen zählen</MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudDatePicker Date="_date" DateChanged="Save" MaxDate="Service.Today.ToDateTime(TimeOnly.MinValue)" Label="Buchungen anzeigen ab"
+                       Culture="Format.German" DateFormat="dd.MM.yyyy" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       HelperText="Frühere Buchungen erscheinen nirgends und zählen in keiner Summe. Sie bleiben gespeichert, damit Fixkosten und Umbuchungen weiter erkannt werden. Leer: alles anzeigen." />
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private DateTime? _date;
+
+    protected override async Task OnInitializedAsync() => _date = (await Service.GetAsync())?.ToDateTime(TimeOnly.MinValue);
+
+    private async Task Save(DateTime? date)
+    {
+        if (date == _date) return;
+        var before = _date;
+        _date = date;
+        try
+        {
+            await Service.SetAsync(date is { } d ? DateOnly.FromDateTime(d) : null);
+            Snackbar.Add("Gespeichert", Severity.Success);
+        }
+        catch (Exception e) when (e is ArgumentException or Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _date = before;
+            Snackbar.Add("Speichern fehlgeschlagen. Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
+    }
+}

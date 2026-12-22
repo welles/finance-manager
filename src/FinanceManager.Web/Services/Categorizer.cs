@@ -22,7 +22,7 @@ public sealed class Categorizer(
     public async Task<int> CountOpenAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await Open(db).CountAsync(ct);
+        return await Open(db, await db.GetStartDateAsync(ct)).CountAsync(ct);
     }
 
     /// <param name="wait">False: return at once (with an error) when a run is going on, instead of waiting for it.</param>
@@ -34,6 +34,7 @@ public sealed class Categorizer(
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var start = await db.GetStartDateAsync(ct);
             byRule = await CategoryService.ApplyRulesAsync(db, ct);
             string? error = null;
             if (classifier.IsConfigured)
@@ -41,7 +42,7 @@ public sealed class Categorizer(
                 var all = await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ToListAsync(ct);
                 var infos = all.Select(c => new CategoryInfo(c.Name, c.Description)).ToList();
                 // Read only: a request takes seconds, and the user may choose a category for one of these meanwhile.
-                var open = await Open(db).AsNoTracking().OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
+                var open = await Open(db, start).AsNoTracking().OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
                     .Select(t => new ClassificationItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName, t.RemittanceInformation, t.BankTransactionCode))
                     .ToListAsync(ct);
                 var batches = new Stack<ClassificationItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
@@ -130,7 +131,7 @@ public sealed class Categorizer(
                     error ??= "Claude gibt keine verwertbaren Antworten.";
                 }
             }
-            var left = await Open(db).CountAsync(ct);
+            var left = await Open(db, start).CountAsync(ct);
             log.LogInformation("Categorised {Rule} by rule, {Claude} by Claude, {Unclear} unclear, {Left} open", byRule, byClaude, unclear, left);
             return new CategorizeResult(byRule, byClaude, unclear, left, error);
         }
@@ -157,6 +158,7 @@ public sealed class Categorizer(
     private static Task<int> MarkUnclearAsync(AppDbContext db, int id, CancellationToken ct) =>
         Still(db, id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.Unclear), ct);
 
-    private static IQueryable<Transaction> Open(AppDbContext db) =>
-        db.Transactions.Where(t => t.CategorySource == CategorySource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked);
+    /// <summary>Not before the start date: nobody sees those, so Claude is not paid to sort them.</summary>
+    private static IQueryable<Transaction> Open(AppDbContext db, DateOnly? start) =>
+        db.Transactions.From(start).Where(t => t.CategorySource == CategorySource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked);
 }
