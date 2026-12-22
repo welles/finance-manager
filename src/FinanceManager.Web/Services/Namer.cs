@@ -153,8 +153,8 @@ public sealed class Namer(
         // taken for a merchant before, unless the user said so.
         var learnt = alias?.CounterpartyId is { } learntId
             ? await db.Counterparties.Where(c => c.Id == learntId).Select(c => c.Name).SingleOrDefaultAsync(ct) : null;
-        // What was learnt is only given up for an answer Claude is sure about.
-        var viaService = key is not null && answer.ViaService && (answer.Sure || learnt is null) && IsOther(answer.Name, key)
+        // A guess is not learnt here either: it names this booking only.
+        var viaService = key is not null && answer is { ViaService: true, Sure: true } && IsOther(answer.Name, key)
             && !string.Equals(answer.Name, learnt, StringComparison.OrdinalIgnoreCase);
         if (viaService && alias is not { ByUser: true })
         {
@@ -194,7 +194,7 @@ public sealed class Namer(
         var payments = (await recurring.FindAsync(ct)).Where(p => p.Counterparty is not null).ToList();
         var asked = RecurringPayments.Match(payments, await db.SubscriptionNames.AsNoTracking().ToListAsync(ct));
         var open = payments.Where(p => !asked.ContainsKey(p)).ToList();
-        if (model.IsConfigured && open.Count > 0) await AskSubscriptionsAsync(db, open, ct);
+        if (model.IsConfigured && open.Count > 0) await AskSubscriptionsAsync(db, payments, open, ct);
         var changed = 0;
         db.ChangeTracker.Clear(); // renamed by the user meanwhile
         foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
@@ -206,7 +206,7 @@ public sealed class Namer(
         return changed;
     }
 
-    private async Task AskSubscriptionsAsync(AppDbContext db, List<RecurringPayment> open, CancellationToken ct)
+    private async Task AskSubscriptionsAsync(AppDbContext db, List<RecurringPayment> payments, List<RecurringPayment> open, CancellationToken ct)
     {
         var items = new List<SubscriptionItem>();
         foreach (var (p, i) in open.Select((p, i) => (p, i)))
@@ -230,8 +230,7 @@ public sealed class Namer(
                 answered = true;
                 var again = batch.Where(i => !titles.ContainsKey(i.Id) && retried.Add(i.Id)).ToArray();
                 if (again.Length > 0) batches.Push(again);
-                foreach (var item in batch.Except(again)) Remember(item.Id, titles.GetValueOrDefault(item.Id));
-                await db.SaveChangesAsync(ct);
+                await RememberAsync(batch.Except(again).Select(i => (i.Id, titles.GetValueOrDefault(i.Id))).ToList());
             }
             catch (ClassifierAnswerException e)
             {
@@ -254,15 +253,28 @@ public sealed class Namer(
             }
         }
         if (!await GiveUpAsync(db, answered, failed.Count, ct)) return;
-        foreach (var id in failed) Remember(id, null);
-        await db.SaveChangesAsync(ct);
+        await RememberAsync(failed.Select(id => (id, (SubscriptionTitle?)null)).ToList());
 
-        // Without a name as well: asked once.
-        void Remember(int id, SubscriptionTitle? title) => db.SubscriptionNames.Add(new SubscriptionName
+        // Without a name as well: asked once. Not where the user gave a name while Claude was asked.
+        async Task RememberAsync(List<(int Id, SubscriptionTitle? Title)> titles)
         {
-            CounterpartyKey = open[id].Counterparty!, AmountMinor = open[id].LastMinor,
-            Name = NameService.Cut(title?.Name, NameService.MaxName) ?? "", Guess = NameService.Cut(title?.Guess, NameService.MaxName),
-        });
+            await names.WriteLock.WaitAsync(ct);
+            try
+            {
+                var named = RecurringPayments.Match(payments, await db.SubscriptionNames.AsNoTracking().ToListAsync(ct));
+                foreach (var (id, title) in titles.Where(t => !named.ContainsKey(open[t.Id])))
+                    db.SubscriptionNames.Add(new SubscriptionName
+                    {
+                        CounterpartyKey = open[id].Counterparty!, AmountMinor = open[id].LastMinor,
+                        Name = NameService.Cut(title?.Name, NameService.MaxName) ?? "", Guess = NameService.Cut(title?.Guess, NameService.MaxName),
+                    });
+                await db.SaveChangesAsync(ct);
+            }
+            finally
+            {
+                names.WriteLock.Release();
+            }
+        }
     }
 
     /// <summary>Whether single failures are the items' own fault, so that they are not asked again: Claude answered in this

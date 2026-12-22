@@ -84,18 +84,26 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
     public async Task RenameSubscriptionAsync(RecurringPayment payment, string name, CancellationToken ct = default)
     {
         if (payment.Counterparty is not { } key || Cut(name, MaxName) is not { } title) return;
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var names = await db.SubscriptionNames.Where(s => s.CounterpartyKey == key).ToListAsync(ct);
-        // Claude may have named it since the page was loaded.
-        var ids = payment.Bookings ?? [];
-        payment = (await recurring.FindAsync(ct)).FirstOrDefault(p => p.Counterparty == key && (p.Bookings ?? []).Intersect(ids).Any()) ?? payment;
-        // The one it carries now; a second contract at the same counterparty keeps its own.
-        var stored = names.Where(s => s.Name == (payment.Title ?? ""))
-            .OrderBy(s => Math.Abs(s.AmountMinor - payment.LastMinor)).FirstOrDefault();
-        if (stored is null) db.SubscriptionNames.Add(stored = new SubscriptionName { CounterpartyKey = key, Name = title });
-        (stored.Name, stored.AmountMinor, stored.Guess, stored.ByUser) = (title, payment.LastMinor, null, true);
-        await db.SaveChangesAsync(ct);
-        await SetPurposeAsync(db, payment, title, ct);
+        await WriteLock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var names = await db.SubscriptionNames.Where(s => s.CounterpartyKey == key).ToListAsync(ct);
+            // Claude may have named it since the page was loaded.
+            var ids = payment.Bookings ?? [];
+            payment = (await recurring.FindAsync(ct)).FirstOrDefault(p => p.Counterparty == key && (p.Bookings ?? []).Intersect(ids).Any()) ?? payment;
+            // The one it carries now; a second contract at the same counterparty keeps its own.
+            var stored = names.Where(s => s.Name == (payment.Title ?? ""))
+                .OrderBy(s => Math.Abs(s.AmountMinor - payment.LastMinor)).FirstOrDefault();
+            if (stored is null) db.SubscriptionNames.Add(stored = new SubscriptionName { CounterpartyKey = key, Name = title });
+            (stored.Name, stored.AmountMinor, stored.Guess, stored.ByUser) = (title, payment.LastMinor, null, true);
+            await db.SaveChangesAsync(ct);
+            await SetPurposeAsync(db, payment, title, ct);
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
         categories.NotifyChanged();
     }
 

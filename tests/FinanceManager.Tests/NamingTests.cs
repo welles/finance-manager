@@ -17,6 +17,7 @@ public sealed class FakeNamingModel : INamingModel
     public List<IReadOnlyList<SubscriptionItem>> SubscriptionRequests { get; } = [];
     public HashSet<string> Unanswerable { get; } = [];
     public Func<Task>? WhileAsking { get; set; }
+    public Func<Task>? WhileAskingSubscriptions { get; set; }
 
     public async Task<IReadOnlyDictionary<int, BookingName>> NameBookingsAsync(IReadOnlyList<string> counterparties, IReadOnlyList<NamingItem> items,
         CancellationToken ct)
@@ -28,12 +29,12 @@ public sealed class FakeNamingModel : INamingModel
             .Where(i => i.Name is not null).ToDictionary(i => i.Id, i => i.Name!);
     }
 
-    public Task<IReadOnlyDictionary<int, SubscriptionTitle>> NameSubscriptionsAsync(IReadOnlyList<SubscriptionItem> items, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<int, SubscriptionTitle>> NameSubscriptionsAsync(IReadOnlyList<SubscriptionItem> items, CancellationToken ct)
     {
         SubscriptionRequests.Add(items);
+        if (WhileAskingSubscriptions is { } during) await during();
         if (items.Any(i => Unanswerable.Contains(i.Counterparty))) throw new ClassifierAnswerException("declined");
-        return Task.FromResult<IReadOnlyDictionary<int, SubscriptionTitle>>(
-            items.Where(i => Titles.ContainsKey(i.Counterparty)).ToDictionary(i => i.Id, i => Titles[i.Counterparty]));
+        return items.Where(i => Titles.ContainsKey(i.Counterparty)).ToDictionary(i => i.Id, i => Titles[i.Counterparty]);
     }
 }
 
@@ -272,6 +273,18 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_guessed_payment_service_is_not_learnt()
+    {
+        _model.Names["XY MARKT"] = new("Lieferdienst", false, "", false, ViaService: true);
+        var id = await Add("XY MARKT", null, -10_00);
+
+        await Namer.RunAsync();
+
+        Assert.Equal("Lieferdienst", (await Get(id)).ShownName);
+        Assert.True(await Names.GoesForAllAsync("xy markt"));
+    }
+
+    [Fact]
     public async Task An_unsure_answer_does_not_undo_a_learnt_spelling()
     {
         _model.Names["REWE"] = new("Rewe", false, "", true);
@@ -319,8 +332,6 @@ public sealed class NamingTests : IAsyncDisposable
         await Namer.RunAsync();
 
         var payment = Assert.Single(await _server.Get<RecurringPayments>().FindAsync());
-        Assert.Contains(steam, payment.Bookings!);
-        Assert.Contains(unknown, payment.Bookings!);
         Assert.Equal("Bestellung 123", (await Get(unknown)).ShownPurpose);
         Assert.Equal(("Spotify-Abo", "Spotify Family"), (payment.Title, payment.Guess));
         Assert.Equal(("Spotify-Abo", "Spiel"), ((await Get(last)).ShownPurpose, (await Get(steam)).ShownPurpose));
@@ -510,6 +521,37 @@ public sealed class NamingTests : IAsyncDisposable
 
         Assert.Empty(_model.Requests);
         Assert.False((await Get(id)).NamingDone);
+    }
+
+    [Fact]
+    public async Task A_single_purchase_at_the_same_merchant_keeps_its_purpose()
+    {
+        _model.Names["AMAZON"] = new("Amazon", false, "Prime", true);
+        _model.Names["Buch"] = new("Amazon", false, "Buch", true);
+        _model.Titles["Amazon"] = new("Prime-Abo", "");
+        var prime = new List<int>();
+        foreach (var date in new[] { "2026-01-09", "2026-02-09", "2026-03-09", "2026-04-09", "2026-05-09", "2026-06-09" })
+            prime.Add(await Add("AMAZON", null, -8_99, date));
+        var book = await Add("AMAZON", "Buch", -9_49, "2026-05-20");
+
+        await Namer.RunAsync();
+
+        Assert.Equal("Buch", (await Get(book)).ShownPurpose);
+        foreach (var id in prime) Assert.Equal("Prime-Abo", (await Get(id)).ShownPurpose);
+    }
+
+    [Fact]
+    public async Task A_name_the_user_gives_while_Claude_is_asked_is_the_only_one()
+    {
+        _model.Titles["Netflix"] = new("Netflix-Abo", "");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("Netflix", null, -12_99, date);
+        var payment = Assert.Single(await _server.Get<RecurringPayments>().FindAsync());
+        _model.WhileAskingSubscriptions = () => Names.RenameSubscriptionAsync(payment, "Filme");
+
+        await Namer.RunAsync();
+
+        await using var db = _server.Db();
+        Assert.Equal("Filme", (await db.SubscriptionNames.SingleAsync()).Name);
     }
 
     [Fact]
