@@ -59,9 +59,9 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
                 }
                 return drawn;
             }
-            catch (Exception e) when (e is not OperationCanceledException && e is not DbUpdateException && e is not Microsoft.Data.Sqlite.SqliteException)
+            catch (Exception e) when ((e is not OperationCanceledException || !ct.IsCancellationRequested) && e is not DbUpdateException && e is not Microsoft.Data.Sqlite.SqliteException)
             {
-                // Network, API key, overload: nobody's drawing failed.
+                // Network, API key, overload, a timeout (also an OperationCanceledException): nobody's drawing failed.
                 log.LogWarning(e, "Claude could not be asked for pictograms, next try in {Pause}", RetryAfter);
                 _pausedUntil = time.GetUtcNow() + RetryAfter;
                 return 0;
@@ -171,9 +171,12 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
             try
             {
                 var motifs = await model.FindMotifsAsync(known, batch, ct);
+                var missing = batch.Where(i => !motifs.ContainsKey(i.Id)).ToArray();
+                if (missing.Length == batch.Length) throw new ClassifierAnswerException("Claude's answer is about none of the purposes.");
                 answered = true;
                 _motifFailures = 0;
-                await StoreAsync(db, batch, motifs, ct);
+                await StoreAsync(db, batch.Except(missing), motifs, ct);
+                if (missing.Length > 0) batches.Push(missing); // left out: asked once more
             }
             catch (ClassifierAnswerException e)
             {
@@ -187,15 +190,17 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
                 else
                 {
                     failed.Add(batch[0]);
-                    if (!answered && failed.Count >= MaxFailures)
-                    {
-                        var pause = RetryAfter * Math.Min(24, Math.Pow(2, _motifFailures++));
-                        _motifsPausedUntil = time.GetUtcNow() + pause;
-                        log.LogWarning("Claude answers for no motif, next try in {Pause}", pause);
-                        return;
-                    }
+                    if (!answered && failed.Count >= MaxFailures) break;
                 }
             }
+        }
+        if (!answered)
+        {
+            // Perhaps only a bad moment: they stay open. Settled as "no motif" only when others got their answer.
+            var pause = RetryAfter * Math.Min(24, Math.Pow(2, _motifFailures++));
+            _motifsPausedUntil = time.GetUtcNow() + pause;
+            log.LogWarning("Claude answers for no motif, next try in {Pause}", pause);
+            return;
         }
         await StoreAsync(db, failed, new Dictionary<int, string>(), ct);
         await pictures.ReloadAsync(ct);
@@ -255,7 +260,7 @@ public sealed class PictureWorker(PicturePainter painter, PictureService picture
                 {
                     await painter.RunAsync(stoppingToken);
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     log.LogError(e, "Drawing pictograms failed");
                 }
