@@ -59,14 +59,15 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
-            // An IBAN (with or without spaces) finds counterparties without a name, and links from alerts about them;
-            // other searches do not match IBANs, so "4711" finds the invoice number, not account numbers.
+            // Something shaped like an IBAN (with or without spaces) also finds that counterparty's IBAN: counterparties
+            // without a name, links from alerts about them. Other searches do not look into IBANs, so "4711" finds the
+            // invoice number, not account numbers; IBAN-shaped references (creditor ids, order numbers) still find
+            // the purpose.
             var iban = TransferDetector.Normalize(search).ToLowerInvariant();
-            if (System.Text.RegularExpressions.Regex.IsMatch(iban, "^[a-z]{2}[0-9]{2}[a-z0-9]{11,30}$"))
-                query = query.Where(t => AppDbContext.Lower(t.CounterpartyIban) == iban);
-            else
-                query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
-                    || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text));
+            var looksLikeIban = System.Text.RegularExpressions.Regex.IsMatch(iban, "^[a-z]{2}[0-9]{2}[a-z0-9]{11,30}$");
+            query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
+                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text)
+                || (looksLikeIban && AppDbContext.Lower(t.CounterpartyIban) == iban));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }

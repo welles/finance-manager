@@ -315,6 +315,46 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_habit_that_starts_while_alerts_are_on_goes_quiet_after_a_few_weeks()
+    {
+        await Seed();
+        var start = new DateTimeOffset(2026, 6, 22, 20, 0, 0, TimeSpan.Zero); // a Monday after the test clock's start
+        var counts = new List<int>();
+        for (var week = 0; week < 8; week++)
+        {
+            var monday = start.AddDays(7 * week);
+            _server.Time.SetUtcNow(monday);
+            await Add("Verkehrsbetriebe", 22_00, DateOnly.FromDateTime(monday.UtcDateTime).ToString("yyyy-MM-dd"), monday);
+            _server.Time.SetUtcNow(monday.AddDays(2));
+            await Add("Verkehrsbetriebe", 22_00, DateOnly.FromDateTime(monday.AddDays(2).UtcDateTime).ToString("yyyy-MM-dd"), monday.AddDays(2));
+            await Alerts.CheckAsync();
+            counts.Add((await Notifications()).Count);
+        }
+
+        Assert.True(counts[^1] < 8, $"reports: {string.Join(",", counts)}");
+        Assert.Equal(counts[^3], counts[^1]); // quiet in the last weeks
+    }
+
+    [Fact]
+    public async Task Search_for_an_iban_shaped_reference_still_finds_the_purpose()
+    {
+        await Seed();
+        await using (var db = _server.Db())
+        {
+            db.Transactions.Add(new Transaction
+            {
+                AccountId = _giro.Id, ExternalId = "sepa", Currency = "EUR", AmountMinor = -30_00, BookingDate = new DateOnly(2026, 6, 10),
+                CounterpartyName = "Stadtwerke", RemittanceInformation = "Abschlag Juni Gläubiger-ID DE98ZZZ09999999999",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var found = await _server.Get<TransactionQueries>().SearchAsync("DE98ZZZ09999999999", 0, 10);
+
+        Assert.Equal(["Stadtwerke"], found.Select(t => t.CounterpartyName));
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();
