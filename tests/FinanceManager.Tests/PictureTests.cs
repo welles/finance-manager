@@ -313,6 +313,19 @@ public sealed class PictureTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_booking_without_a_recognised_counterparty_gets_its_motif_and_does_not_stop_the_rest()
+    {
+        await OnlyCategories("Wohnen");
+        _model.Motifs["Miete Januar"] = "Miete";
+        var id = await Add(null, "Miete Januar");
+        await Add(null, null);
+
+        Assert.Equal(2, await Painter.RunAsync());
+
+        Assert.Equal((PictureKind.Motif, "Miete"), Book.For(await Get(id)));
+    }
+
+    [Fact]
     public async Task A_wish_is_served_also_when_no_booking_shows_the_picture_any_more()
     {
         await OnlyCategories("Wohnen");
@@ -376,7 +389,7 @@ public sealed class PictureTests : IAsyncDisposable
         return await db.Transactions.AsNoTracking().Include(t => t.Counterparty).SingleAsync(t => t.Id == id);
     }
 
-    private async Task<int> Add(string counterparty, string? purpose, bool person = false, string? category = null, bool transfer = false, string date = "2026-06-10")
+    private async Task<int> Add(string? counterparty, string? purpose, bool person = false, string? category = null, bool transfer = false, string date = "2026-06-10")
     {
         await using var db = _server.Db();
         if (_giro is null)
@@ -388,9 +401,9 @@ public sealed class PictureTests : IAsyncDisposable
         var t = new Transaction
         {
             AccountId = _giro.Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = -10_00, BookingDate = DateOnly.Parse(date),
-            CounterpartyName = counterparty.ToUpperInvariant(), DisplayPurpose = purpose, NamingDone = true, Status = TransactionStatus.Booked,
+            CounterpartyName = counterparty?.ToUpperInvariant(), DisplayPurpose = purpose, NamingDone = true, Status = TransactionStatus.Booked,
             TransferAccountId = transfer ? _giro.Id : null,
-            Counterparty = await db.Counterparties.SingleOrDefaultAsync(c => c.Name == counterparty) ?? new Counterparty { Name = counterparty, IsPerson = person },
+            Counterparty = counterparty is null ? null : await db.Counterparties.SingleOrDefaultAsync(c => c.Name == counterparty) ?? new Counterparty { Name = counterparty, IsPerson = person },
             CategoryId = category is null ? null : (await db.Categories.SingleAsync(c => c.Name == category)).Id,
         };
         db.Transactions.Add(t);
