@@ -205,8 +205,9 @@ else
         }
     }
 
-    private string Delta(decimal current, decimal previous)
+    private string? Delta(decimal current, decimal previous)
     {
+        if (_facts is { HasPrevious: false }) return null;
         var name = _month.AddMonths(-1).ToString("MMMM", Format.German);
         var diff = current - previous;
         return diff == 0 ? $"wie im {name}" : $"{(diff > 0 ? "↑" : "↓")} {Format.Money(Math.Abs(diff))} ggü. {name}";

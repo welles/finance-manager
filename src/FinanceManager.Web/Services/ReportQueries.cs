@@ -23,7 +23,8 @@ public sealed record ReportFacts(
     IReadOnlyList<CounterpartyTotal> TopIncome,
     IReadOnlyList<LargeExpense> LargestExpenses,
     IReadOnlyList<PriceChange> PriceIncreases,
-    int Bookings)
+    int Bookings,
+    bool HasPrevious)
 {
     /// <summary>Share of the income left over; null without income.</summary>
     public decimal? SavingsRate => Current.Income > 0 ? Math.Round(Current.Net / Current.Income, 3) : null;
@@ -52,8 +53,9 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // Worked out here: the dashboard's window ends with the current month, so it cuts the months before older ones.
         var trendFrom = month.AddMonths(-TrendMonths);
-        var firstBooking = await db.Transactions.Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
-        var earlier = await db.Transactions.AsNoTracking()
+        var start = await db.GetStartDateAsync(ct);
+        var firstBooking = await db.Transactions.From(start).Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
+        var earlier = await db.Transactions.From(start).AsNoTracking()
             .Where(t => t.TransferAccountId == null && t.BookingDate >= trendFrom && t.BookingDate < month)
             .Select(t => new { t.BookingDate, t.AmountMinor }).ToListAsync(ct);
         var before = Enumerable.Range(0, TrendMonths).Select(i => trendFrom.AddMonths(i))
@@ -65,7 +67,7 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
                     inMonth.Where(b => b.AmountMinor < 0).Sum(b => b.AmountMinor) / 100m);
             })
             .ToList();
-        var bookings = await db.Transactions.AsNoTracking()
+        var bookings = await db.Transactions.From(start).AsNoTracking()
             .Where(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end)
             .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
             .ToListAsync(ct);
@@ -104,6 +106,6 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .ToList();
 
         return new ReportFacts(month, d.Current, d.Previous, before, d.Spending, Top(outgoing: true), Top(outgoing: false), largest, prices,
-            bookings.Count);
+            bookings.Count, d.HasPrevious);
     }
 }

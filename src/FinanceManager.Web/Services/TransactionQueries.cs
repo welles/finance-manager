@@ -11,7 +11,8 @@ public sealed record MonthSummary(decimal Income, decimal Expenses)
 }
 
 public sealed record Overview(
-    IReadOnlyList<AccountSummary> Accounts, MonthSummary Month, IReadOnlyList<Transaction> Latest, DateTimeOffset? LastSyncAt, bool Connected)
+    IReadOnlyList<AccountSummary> Accounts, MonthSummary Month, IReadOnlyList<Transaction> Latest, DateTimeOffset? LastSyncAt, bool Connected,
+    DateOnly? Start = null)
 {
     /// <summary>Sum of the balances in euros; null while no account has one.</summary>
     public decimal? Total => Accounts.Any(a => a.Balance is not null && a.Currency == "EUR")
@@ -34,7 +35,8 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
         // Transfers between own accounts are neither income nor expenses.
-        var month = db.Transactions.Where(t => t.BookingDate >= monthStart && t.TransferAccountId == null);
+        var start = await db.GetStartDateAsync(ct);
+        var month = db.Transactions.From(start).Where(t => t.BookingDate >= monthStart && t.TransferAccountId == null);
         var income = await month.Where(t => t.AmountMinor > 0).SumAsync(t => t.AmountMinor, ct);
         var expenses = await month.Where(t => t.AmountMinor < 0).SumAsync(t => t.AmountMinor, ct);
 
@@ -42,8 +44,8 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
             .Where(c => c.Status == ConnectionStatus.Active)
             .OrderByDescending(c => c.Id)
             .FirstOrDefaultAsync(ct);
-        return new Overview(accounts, new MonthSummary(income / 100m, expenses / 100m), await Latest(db).Take(latest).ToListAsync(ct),
-            connection?.LastSyncAt, connection is not null);
+        return new Overview(accounts, new MonthSummary(income / 100m, expenses / 100m), await Latest(db, start).Take(latest).ToListAsync(ct),
+            connection?.LastSyncAt, connection is not null, start);
     }
 
     /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose.</summary>
@@ -52,7 +54,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         int? categoryId = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var query = Latest(db);
+        var query = Latest(db, await db.GetStartDateAsync(ct));
         if (accountId is { } id) query = query.Where(t => t.AccountId == id);
         if (categoryId == WithoutCategory) query = query.Where(t => t.CategoryId == null && t.TransferAccountId == null);
         else if (categoryId is { } category) query = query.Where(t => t.CategoryId == category && t.TransferAccountId == null);
@@ -72,8 +74,8 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }
 
-    private static IQueryable<Transaction> Latest(AppDbContext db) =>
-        db.Transactions.AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category)
+    private static IQueryable<Transaction> Latest(AppDbContext db, DateOnly? start) =>
+        db.Transactions.From(start).AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category)
             .OrderByDescending(t => t.Status == TransactionStatus.Pending)
             .ThenByDescending(t => t.BookingDate)
             .ThenByDescending(t => t.Id);

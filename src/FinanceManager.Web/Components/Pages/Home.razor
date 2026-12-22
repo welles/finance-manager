@@ -30,7 +30,8 @@ else
     var d = _dashboard;
     @* The one filter: the month; everything below follows it. *@
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-3">
-        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="Vormonat" OnClick="() => Select(_month.AddMonths(-1))" />
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="Vormonat" Disabled="@(!_overview.Start.Covers(_month.AddMonths(-1)))"
+                       OnClick="() => Select(_month.AddMonths(-1))" />
         <MudText Typo="Typo.subtitle1" Style="min-width: 9.5em; text-align: center">@_month.ToString("MMMM yyyy", Format.German)</MudText>
         <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="Nächster Monat" Disabled="@(_month >= ThisMonth)"
                        OnClick="() => Select(_month.AddMonths(1))" />
@@ -130,6 +131,8 @@ else
     private async Task LoadAsync()
     {
         _overview = await Queries.GetOverviewAsync();
+        // The start date was moved past the month shown.
+        if (!_overview.Start.Covers(_month)) _month = ThisMonth;
         await LoadDashboardAsync();
     }
 
@@ -147,8 +150,9 @@ else
     }
 
     /// <summary>Change against the month before, in text: up or down and by how much.</summary>
-    private string Delta(decimal current, decimal previous)
+    private string? Delta(decimal current, decimal previous)
     {
+        if (_dashboard is { HasPrevious: false }) return null;
         var name = _month.AddMonths(-1).ToString("MMMM", Format.German);
         var diff = current - previous;
         return diff == 0 ? $"wie im {name}" : $"{(diff > 0 ? "↑" : "↓")} {Format.Money(Math.Abs(diff))} ggü. {name}";

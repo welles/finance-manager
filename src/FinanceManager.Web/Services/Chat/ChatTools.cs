@@ -26,6 +26,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private const string DataStarts = "data_starts, if given, is the first day the app looks at: earlier bookings are left out, not missing.";
+
     private static JsonElement Schema(object o) => JsonSerializer.SerializeToElement(o);
 
     public static readonly IReadOnlyList<ChatToolDefinition> Definitions =
@@ -33,7 +35,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         new("search_transactions",
             "Search the bookings, newest first. All filters are optional and combine. Returns the matching bookings (up to " +
             "limit), how many matched in total and the sum of the booked ones (pending card payments are marked and " +
-            "counted apart). Amounts are euros, negative for money going out.",
+            "counted apart). Amounts are euros, negative for money going out. " + DataStarts,
             new Dictionary<string, JsonElement>
             {
                 ["query"] = Schema(new { type = "string", description = "Text in the counterparty or purpose, case-insensitive" }),
@@ -49,7 +51,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
             []),
         new("summarize",
             "Totals of income and expenses in a period, grouped by category, counterparty or month. Transfers between own " +
-            "accounts are left out. Only booked bookings, no pending ones. Expenses are positive numbers here.",
+            "accounts are left out. Only booked bookings, no pending ones. Expenses are positive numbers here. " + DataStarts,
             new Dictionary<string, JsonElement>
             {
                 ["from"] = Schema(new { type = "string", description = "First booking date, yyyy-MM-dd" }),
@@ -115,6 +117,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
             .ToListAsync(ct);
         return JsonSerializer.Serialize(new
         {
+            data_starts = await DataStartsAsync(db, ct),
             matches = count,
             sum_booked = sum / 100m,
             pending_matches = pending > 0 ? pending : (int?)null,
@@ -170,6 +173,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
             : groups.OrderByDescending(g => g.expenses + g.income).ToList();
         return JsonSerializer.Serialize(new
         {
+            data_starts = await DataStartsAsync(db, ct),
             income = rows.Where(r => r.AmountMinor > 0).Sum(r => r.AmountMinor) / 100m,
             expenses = -rows.Where(r => r.AmountMinor < 0).Sum(r => r.AmountMinor) / 100m,
             // Months: the newest ones (the oldest are cut); otherwise the largest.
@@ -221,10 +225,13 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         }), Json);
     }
 
+    private static async Task<string?> DataStartsAsync(AppDbContext db, CancellationToken ct) =>
+        await db.GetStartDateAsync(ct) is { } start ? Day(start) : null;
+
     /// <summary>Filters shared by search and summary: period, text, category.</summary>
     private static async Task<IQueryable<Transaction>> FilterAsync(AppDbContext db, JsonElement input, bool includeTransfers, CancellationToken ct)
     {
-        var query = db.Transactions.AsNoTracking();
+        var query = db.Transactions.From(await db.GetStartDateAsync(ct)).AsNoTracking();
         if (!includeTransfers) query = query.Where(t => t.TransferAccountId == null);
         if (Date(input, "from") is { } from) query = query.Where(t => t.BookingDate >= from);
         if (Date(input, "to") is { } to) query = query.Where(t => t.BookingDate <= to);
