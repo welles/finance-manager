@@ -267,6 +267,40 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Another_kind_that_came_in_meanwhile_keeps_the_answer_from_becoming_a_rule()
+    {
+        _classifier.ByCounterparty["AMAZON"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("AMAZON", -20_00);
+        await Run();
+        var item = Assert.Single((await Review.GetAsync()).Categories);
+        Assert.True(item.GoesForAll(item.Latest.CategoryId));
+        _classifier.ByCounterparty["AMAZON"] = new CategoryAnswer("Lebensmittel", Sure: false);
+        var later = await Add("AMAZON", -8_00);
+        await Run();
+
+        await Review.AnswerAsync(item, item.Latest.CategoryId);
+
+        Assert.Equal(("Lebensmittel", CategorySource.Guess), ((await Get(later)).Category!.Name, (await Get(later)).CategorySource));
+    }
+
+    [Fact]
+    public async Task An_old_guess_gives_way_to_the_known_spelling()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        var guess = await Add("XY 77", -3_00);
+        await Run();
+        await using (var db = _server.Db())
+        {
+            db.CounterpartyAliases.Add(new CounterpartyAlias { Key = "xy", Counterparty = new Counterparty { Name = "Späti" } });
+            await db.SaveChangesAsync();
+        }
+
+        await Run();
+
+        Assert.Equal(("Späti", false), ((await Get(guess)).ShownName, (await Get(guess)).NamingUnsure));
+    }
+
+    [Fact]
     public async Task A_guess_is_settled_once_Claude_knows_the_spelling()
     {
         _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);

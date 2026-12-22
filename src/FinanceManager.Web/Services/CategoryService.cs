@@ -130,7 +130,7 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
 
     /// <summary>The user's answer for bookings of one counterparty Claude was not sure about; those decided meanwhile stay
     /// as they are.</summary>
-    /// <param name="remember">Also a rule for the counterparty, unless one of them was decided meanwhile.</param>
+    /// <param name="remember">Also a rule for the counterparty, unless one of them was decided or another kind came in meanwhile.</param>
     public async Task AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, bool remember, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -140,15 +140,25 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
             var open = await db.Transactions.Where(t => transactionIds.Contains(t.Id)
                 && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear)).ToListAsync(ct);
             foreach (var t in open) (t.CategoryId, t.CategorySource) = (categoryId, CategorySource.User);
-            remember = remember && open.Count == transactionIds.Count;
-            if (remember && categoryId is { } category && open.Count > 0 && CounterpartyKey.For(open[0]) is { } key)
+            remember = remember && open.Count > 0 && open.Count == transactionIds.Count;
+            if (remember && categoryId is { } category && CounterpartyKey.For(open[0]) is { } key
+                && !await HasOtherKindsAsync(db, open[0], key, transactionIds, category, ct))
                 await SetRuleAsync(db, open[0], key, category, ct);
+            else remember = false;
             await db.SaveChangesAsync(ct);
-            if (remember && categoryId is not null) await ApplyRulesAsync(db, ct);
+            if (remember) await ApplyRulesAsync(db, ct);
             await transaction.CommitAsync(ct);
         }
         Changed?.Invoke();
     }
+
+    /// <summary>Whether other bookings of the counterparty have another category, or none that fits.</summary>
+    private static async Task<bool> HasOtherKindsAsync(AppDbContext db, Transaction t, string key, IReadOnlyCollection<int> except, int categoryId, CancellationToken ct) =>
+        (await db.Transactions.AsNoTracking()
+            .Where(x => !except.Contains(x.Id) && x.AmountMinor > 0 == t.AmountMinor > 0
+                && ((x.CategoryId != null && x.CategoryId != categoryId) || x.CategorySource == CategorySource.Unclear))
+            .Select(x => new { x.CounterpartyName, x.CounterpartyIban }).Distinct().ToListAsync(ct))
+        .Any(x => CounterpartyKey.For(x.CounterpartyName, x.CounterpartyIban) == key);
 
     public async Task<List<CategoryRule>> GetRulesAsync(CancellationToken ct = default)
     {
