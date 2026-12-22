@@ -1,0 +1,238 @@
+using System.Net;
+using FinanceManager.Web.Data;
+using FinanceManager.Web.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace FinanceManager.Tests;
+
+public sealed class ReviewTests : IAsyncDisposable
+{
+    // The test server's clock: 15 June 2026.
+    private readonly FakeNamingModel _names = new();
+    private readonly FakeClassifier _classifier = new();
+    private readonly TestServer _server;
+    private Account? _giro;
+    private int _n;
+
+    public ReviewTests() => _server = new TestServer(services: s =>
+    {
+        s.Replace(ServiceDescriptor.Singleton<INamingModel>(_names));
+        s.Replace(ServiceDescriptor.Singleton<ICategoryClassifier>(_classifier));
+    });
+
+    private ReviewService Review => _server.Get<ReviewService>();
+
+    [Fact]
+    public async Task Nothing_open_shows_no_count_and_says_so()
+    {
+        var html = await Page();
+        Assert.Contains("Nichts offen.", html);
+        Assert.DoesNotContain("fm-count", html);
+    }
+
+    [Fact]
+    public async Task An_unsure_name_is_one_question_per_spelling_and_confirmed_for_all_and_the_future()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        var a = await Add("XY 77", -3_00);
+        var b = await Add("XY 77", -4_00);
+        await Run();
+
+        var html = await Page();
+        Assert.Contains("Kiosk am Eck", html);
+        Assert.Contains("Bei der Bank: XY 77", html);
+        Assert.Contains("und 1 weitere", html);
+        Assert.Contains("fm-count", html);
+        var item = Assert.Single((await Review.GetAsync()).Names);
+        Assert.True(item.GoesForAll);
+        Assert.Empty(item.AlsoKnownAs);
+
+        await Review.ConfirmAsync(item);
+        var later = await Add("XY 78", -5_00);
+        await Run();
+
+        Assert.Empty((await Review.GetAsync()).Names);
+        foreach (var id in new[] { a, b, later }) Assert.Equal("Kiosk am Eck", (await Get(id)).ShownName);
+    }
+
+    [Fact]
+    public async Task A_joined_spelling_can_be_kept_apart()
+    {
+        _names.Names["EDEKA MUELLER"] = new("Edeka", false, "", true);
+        _names.Names["E AKTIV 12"] = new("Edeka", false, "", false);
+        var edeka = await Add("EDEKA MUELLER", -3_00);
+        var other = await Add("E AKTIV 12", -4_00);
+        await Run();
+
+        var item = Assert.Single((await Review.GetAsync()).Names);
+        Assert.Equal(["EDEKA MUELLER"], item.AlsoKnownAs);
+        Assert.Contains("Getrennt führen", await Page());
+        await Review.SeparateAsync(item);
+
+        Assert.Empty((await Review.GetAsync()).Names);
+        Assert.Equal(("Edeka", "E AKTIV"), ((await Get(edeka)).ShownName, (await Get(other)).ShownName));
+        var later = await Add("E AKTIV 13", -5_00);
+        await Run();
+        Assert.Equal("E AKTIV", (await Get(later)).ShownName);
+    }
+
+    [Fact]
+    public async Task Behind_a_payment_service_each_booking_is_its_own_question()
+    {
+        _names.Names["PayPal Europe"] = new("Vielleicht Steam", false, "", false);
+        await Add("PayPal Europe", -3_00);
+        await Add("PayPal Europe", -4_00);
+        await Run();
+
+        var items = (await Review.GetAsync()).Names;
+        Assert.Equal(2, items.Count);
+        Assert.All(items, i => Assert.False(i.GoesForAll));
+        await Review.ConfirmAsync(items[0]);
+        Assert.Single((await Review.GetAsync()).Names);
+    }
+
+    [Fact]
+    public async Task A_guessed_category_counts_until_answered_and_the_answer_becomes_a_rule()
+    {
+        _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
+        var id = await Add("Bastelbude", -20_00);
+        await Run();
+        Assert.Equal(("Shopping", CategorySource.Guess), ((await Get(id)).Category!.Name, (await Get(id)).CategorySource));
+
+        var item = Assert.Single((await Review.GetAsync()).Categories);
+        var leisure = await Category("Freizeit & Reisen");
+        Assert.True(item.GoesForAll(leisure));
+        await Review.AnswerAsync(item, leisure);
+        var later = await Add("Bastelbude", -30_00);
+        await Run();
+
+        Assert.Empty((await Review.GetAsync()).Categories);
+        Assert.Equal((leisure, leisure), ((await Get(id)).CategoryId, (await Get(later)).CategoryId));
+    }
+
+    [Fact]
+    public async Task Where_a_counterparty_sells_several_kinds_the_answer_goes_for_the_asked_bookings_only()
+    {
+        _classifier.ByCounterparty["AMAZON"] = "Shopping";
+        var sure = await Add("AMAZON", -20_00);
+        await Run();
+        _classifier.ByCounterparty["AMAZON"] = new CategoryAnswer("Lebensmittel", Sure: false);
+        var guess = await Add("AMAZON", -8_00);
+        await Run();
+
+        var item = Assert.Single((await Review.GetAsync()).Categories);
+        Assert.False(item.GoesForAll(item.Latest.CategoryId));
+        Assert.True(item.GoesForAll(await Category("Shopping")));
+        await Review.AnswerAsync(item, item.Latest.CategoryId);
+
+        Assert.Equal("Shopping", (await Get(sure)).Category!.Name);
+        Assert.Equal(("Lebensmittel", CategorySource.User), ((await Get(guess)).Category!.Name, (await Get(guess)).CategorySource));
+        await using var db = _server.Db();
+        Assert.Empty(await db.CategoryRules.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_booking_without_a_fitting_category_can_be_left_so_and_one_decided_meanwhile_stays()
+    {
+        _classifier.ByCounterparty["Tierarzt"] = ICategoryClassifier.Unclear;
+        _classifier.ByCounterparty["Kiosk"] = ICategoryClassifier.Unclear;
+        await Add("Tierarzt", -80_00);
+        var kiosk = await Add("Kiosk", -8_00);
+        await Run();
+        var items = (await Review.GetAsync()).Categories;
+        Assert.Equal(2, items.Count);
+        Assert.Contains("Claude fand keine passende", await Page());
+
+        var food = await Category("Lebensmittel");
+        await _server.Get<CategoryService>().SetCategoryAsync(kiosk, food, remember: false);
+        foreach (var item in items) await Review.AnswerAsync(item, null);
+
+        Assert.Empty((await Review.GetAsync()).Categories);
+        Assert.Equal(food, (await Get(kiosk)).CategoryId);
+    }
+
+    [Fact]
+    public async Task A_new_category_opens_the_guesses_again()
+    {
+        _classifier.ByCounterparty["Tierarzt"] = new CategoryAnswer("Gesundheit", Sure: false);
+        var id = await Add("Tierarzt", -80_00);
+        await Run();
+
+        await _server.Get<CategoryService>().SaveCategoryAsync(null, "Haustiere", null);
+
+        Assert.Equal((null, CategorySource.None), ((await Get(id)).CategoryId, (await Get(id)).CategorySource));
+    }
+
+    [Theory]
+    [InlineData("Claude Code")]
+    [InlineData("Claude-Abo")]
+    public async Task A_more_precise_name_of_a_subscription_is_taken_or_left(string answer)
+    {
+        _names.Titles["ANTHROPIC"] = new("Claude-Abo", "Claude Code");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("ANTHROPIC", -18_00, date);
+        await Run();
+        Assert.Contains("Vielleicht „Claude Code“?", await Page());
+
+        await Review.AnswerAsync(Assert.Single((await Review.GetAsync()).Subscriptions), answer);
+
+        Assert.Empty((await Review.GetAsync()).Subscriptions);
+        Assert.Equal(answer, Assert.Single(await _server.Get<RecurringPayments>().FindAsync()).Title);
+    }
+
+    [Fact]
+    public async Task Bookings_before_the_start_date_are_no_question()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        _classifier.ByCounterparty["XY 77"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("XY 77", -3_00, "2026-03-01");
+        await Run();
+        Assert.Equal(2, (await Review.GetAsync()).Count);
+
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 4, 1));
+
+        Assert.Equal(0, (await Review.GetAsync()).Count);
+    }
+
+    private async Task Run()
+    {
+        await _server.Get<Namer>().RunAsync();
+        await _server.Get<Categorizer>().RunAsync();
+    }
+
+    private async Task<string> Page() => WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/review"));
+
+    private async Task<int> Category(string name)
+    {
+        await using var db = _server.Db();
+        return (await db.Categories.SingleAsync(c => c.Name == name)).Id;
+    }
+
+    private async Task<Transaction> Get(int id)
+    {
+        await using var db = _server.Db();
+        return await db.Transactions.AsNoTracking().Include(t => t.Counterparty).Include(t => t.Category).SingleAsync(t => t.Id == id);
+    }
+
+    private async Task<int> Add(string counterparty, long minor, string date = "2026-06-10")
+    {
+        await using var db = _server.Db();
+        if (_giro is null)
+        {
+            _giro = new Account { IdentificationHash = "g", Currency = "EUR", Name = "Girokonto" };
+            db.Accounts.Add(_giro);
+            await db.SaveChangesAsync();
+        }
+        var t = new Transaction
+        {
+            AccountId = _giro.Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = minor, BookingDate = DateOnly.Parse(date),
+            CounterpartyName = counterparty, Status = TransactionStatus.Booked,
+        };
+        db.Transactions.Add(t);
+        await db.SaveChangesAsync();
+        return t.Id;
+    }
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+}

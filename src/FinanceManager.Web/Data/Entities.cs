@@ -237,6 +237,9 @@ public enum CategorySource
 
     /// <summary>Claude was asked and found no fitting category; not asked again.</summary>
     Unclear,
+
+    /// <summary>Claude's best guess, for the user to look at (page /review).</summary>
+    Guess,
 }
 
 /// <summary>What a booking was for (Wohnen, Lebensmittel, ...). The user can rename, add and delete them.</summary>

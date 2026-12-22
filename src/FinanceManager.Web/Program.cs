@@ -33,6 +33,7 @@ builder.Services.AddSingleton<FinanceManager.Web.Services.INamingModel, FinanceM
 builder.Services.AddSingleton<FinanceManager.Web.Services.Namer>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.NameService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.ReviewService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.DashboardQueries>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();

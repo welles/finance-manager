@@ -210,3 +210,7 @@ html, body {
 .fm-chat-answer { align-self: flex-start; background: var(--mud-palette-surface); border: 1px solid var(--mud-palette-lines-default); border-bottom-left-radius: 4px; }
 .fm-chat-error { align-self: flex-start; color: var(--mud-palette-error); border: 1px solid var(--mud-palette-error); }
 .fm-chat-step { display: flex; align-items: center; color: var(--mud-palette-text-secondary); }
+/* How many answers wait on the review page, in the menu. */
+.fm-count { margin-left: 8px; padding: 0 7px; border-radius: 10px; font-size: 0.75rem; line-height: 20px; display: inline-block;
+  color: var(--mud-palette-primary-text); background: var(--mud-palette-primary); }
+.fm-review { display: flex; flex-direction: column; gap: 8px; padding: 16px; }

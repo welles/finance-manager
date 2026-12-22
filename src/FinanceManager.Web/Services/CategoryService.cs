@@ -75,9 +75,9 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         category.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         category.BudgetMinor = budget is { } b ? (long)Math.Round(b * 100m) : null;
         await db.SaveChangesAsync(ct);
-        // A new category may fit what Claude found unclear before.
-        if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None), ct);
+        // A new category may fit what Claude found unclear or guessed before.
+        if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear || t.CategorySource == CategorySource.Guess)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None).SetProperty(t => t.CategoryId, (int?)null), ct);
         Changed?.Invoke();
         return category;
     }
@@ -89,7 +89,8 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         // Delete first (the foreign key empties the bookings' category), then reopen what was sorted automatically:
         // a Claude answer written in between cannot slip through.
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync(ct);
-        await db.Transactions.Where(t => t.CategoryId == null && (t.CategorySource == CategorySource.Ai || t.CategorySource == CategorySource.Rule))
+        await db.Transactions.Where(t => t.CategoryId == null && (t.CategorySource == CategorySource.Ai
+                || t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Rule))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None), ct);
         Changed?.Invoke();
     }
@@ -118,6 +119,16 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         }
         await db.SaveChangesAsync(ct);
         if (remember && key is not null && categoryId is not null) await ApplyRulesAsync(db, ct);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The user's answer for bookings Claude was not sure about; those decided meanwhile stay as they are.</summary>
+    public async Task AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.Transactions.Where(t => transactionIds.Contains(t.Id)
+                && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, categoryId).SetProperty(t => t.CategorySource, CategorySource.User), ct);
         Changed?.Invoke();
     }
 

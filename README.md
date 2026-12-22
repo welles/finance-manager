@@ -49,6 +49,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       is for. Known spellings get their counterparty at once, Claude then adds the purpose. The bank's
       texts stay stored and searchable, rules and detections work on them (alerts also compare all spellings of a
       counterparty); corrections (booking dialog, *Fixkosten*) are never overwritten
+- [x] **Review page** (/review): what Claude was not sure about (names, spellings joined to one counterparty, categories,
+      more precise names of recurring payments) with its best guess, which counts until answered. One question per
+      spelling; the answer also goes for future bookings, except behind payment services and, for categories, where
+      the counterparty's bookings are of several kinds. The menu shows how many are open, nothing is pushed
 - [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes

@@ -55,7 +55,7 @@ public sealed class Categorizer(
                 var answeredBefore = await db.Settings.AnyAsync(s => s.Key == AnsweredKey && s.Value == options.Value.Model, ct);
                 while (infos.Count > 0 && batches.TryPop(out var batch))
                 {
-                    Dictionary<int, string> answers;
+                    Dictionary<int, CategoryAnswer> answers;
                     try
                     {
                         answers = new(await classifier.ClassifyAsync(infos, batch, ct));
@@ -98,15 +98,16 @@ public sealed class Categorizer(
 
                     // Categories as they are now: one may have been renamed or deleted during the request.
                     var byName = await db.Categories.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, ct);
-                    foreach (var (id, name) in answers)
+                    foreach (var (id, (name, sure)) in answers)
                     {
+                        var source = sure ? CategorySource.Ai : CategorySource.Guess;
                         if (name == ICategoryClassifier.Unclear) unclear += await MarkUnclearAsync(db, id, ct);
                         else if (byName.TryGetValue(name, out var category))
                         {
                             try
                             {
                                 byClaude += await Still(db, id).ExecuteUpdateAsync(
-                                    s => s.SetProperty(t => t.CategoryId, category).SetProperty(t => t.CategorySource, CategorySource.Ai), ct);
+                                    s => s.SetProperty(t => t.CategoryId, category).SetProperty(t => t.CategorySource, source), ct);
                             }
                             catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19)
                             {

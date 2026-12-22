@@ -53,6 +53,10 @@
             {
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">Von Claude vorgeschlagen.</MudText>
             }
+            else if (Transaction.CategorySource == CategorySource.Guess)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Von Claude vermutet, nicht sicher.</MudText>
+            }
             else if (Transaction.CategorySource == CategorySource.Rule)
             {
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">Aus einer gemerkten Zuordnung.</MudText>
