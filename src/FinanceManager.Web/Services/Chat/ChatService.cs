@@ -1,0 +1,89 @@
+using System.Text.Json;
+
+namespace FinanceManager.Web.Services.Chat;
+
+public sealed record ToolCall(string Id, string Name, JsonElement Input);
+
+/// <summary>One answer of the model: its text and the tools it wants to call. <paramref name="Raw"/> is what the model
+/// implementation needs to send the turn back as it was (thinking included).</summary>
+public sealed record ModelReply(string Text, IReadOnlyList<ToolCall> ToolCalls, object? Raw = null);
+
+public sealed record ToolResult(string Id, string Content, bool IsError);
+
+public abstract record ChatTurn;
+
+public sealed record UserTurn(string Text) : ChatTurn;
+
+public sealed record AssistantTurn(ModelReply Reply) : ChatTurn;
+
+public sealed record ToolResultsTurn(IReadOnlyList<ToolResult> Results) : ChatTurn;
+
+/// <summary>A conversation as the model sees it; kept in memory for the open page.</summary>
+public sealed class ChatConversation
+{
+    public List<ChatTurn> Turns { get; } = [];
+}
+
+/// <summary>The request went through, but there is no answer to show (declined, cut off).</summary>
+public sealed class ChatAnswerException(string message) : Exception(message);
+
+/// <summary>Claude, or a fake in tests: the next reply to the conversation so far.</summary>
+public interface IChatModel
+{
+    bool IsConfigured { get; }
+
+    Task<ModelReply> NextAsync(ChatConversation conversation, IReadOnlyList<ChatToolDefinition> tools, CancellationToken ct);
+}
+
+/// <summary>Answers questions about the finances: Claude calls the read-only <see cref="ChatTools"/> until it can
+/// answer, up to <see cref="MaxRounds"/> rounds.</summary>
+public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatService> log)
+{
+    internal const int MaxRounds = 12;
+
+    public bool IsConfigured => model.IsConfigured;
+
+    /// <summary>The answer to <paramref name="question"/>; <paramref name="step"/> learns which tool runs. On an error the
+    /// conversation is as it was before the question.</summary>
+    public async Task<string> AskAsync(ChatConversation conversation, string question, Action<ToolCall>? step = null,
+        CancellationToken ct = default)
+    {
+        var before = conversation.Turns.Count;
+        conversation.Turns.Add(new UserTurn(question.Trim()));
+        try
+        {
+            for (var round = 0; round < MaxRounds; round++)
+            {
+                var reply = await model.NextAsync(conversation, ChatTools.Definitions, ct);
+                conversation.Turns.Add(new AssistantTurn(reply));
+                if (reply.ToolCalls.Count == 0) return reply.Text;
+
+                var results = new List<ToolResult>();
+                foreach (var call in reply.ToolCalls)
+                {
+                    step?.Invoke(call);
+                    try
+                    {
+                        results.Add(new ToolResult(call.Id, await tools.RunAsync(call.Name, call.Input, ct), false));
+                    }
+                    catch (ArgumentException e)
+                    {
+                        // Bad input: Claude reads the message and tries again.
+                        results.Add(new ToolResult(call.Id, e.Message, true));
+                    }
+                }
+                conversation.Turns.Add(new ToolResultsTurn(results));
+            }
+            // Out of rounds: a closing turn of our own keeps the conversation valid for the next question.
+            const string stopped = "Ich habe nach vielen Schritten noch keine Antwort gefunden. Frag gern genauer nach.";
+            conversation.Turns.Add(new AssistantTurn(new ModelReply(stopped, [])));
+            return stopped;
+        }
+        catch (Exception e)
+        {
+            conversation.Turns.RemoveRange(before, conversation.Turns.Count - before);
+            if (e is not OperationCanceledException) log.LogError(e, "Chat request failed");
+            throw;
+        }
+    }
+}

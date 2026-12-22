@@ -41,12 +41,15 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       (refunds subtracted, 3-month average); monthly budgets per category as meters; 12-month income vs expenses.
       Charts are plain HTML/SVG (labels keep their size on phones), with hover/focus tooltips, a table view each and
       selected dark colours; transfers between own accounts are left out everywhere
-- [ ] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
+- [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes
       a short look back from the figures (totals, categories against their average and budget, top counterparties,
       largest expenses, price increases; no IBANs or purposes), pushed with its headline, page /reports with the figures
-      and older months on request; still open: chat with tool use over the data
+      and older months on request; chat (page /chat): Claude answers questions with read-only tools run on the server
+      (search bookings, totals by category/counterparty/month, accounts, categories, recurring payments), up to 12
+      tool rounds per question, the conversation kept for the open page only; IBANs never leave the server (masked in
+      purposes)
 
 Privacy: transaction data stays on the server; Claude only gets what a task needs (purpose, amount, counterparty), with
 IBANs shortened. Push messages pass the browser vendor's push service (FCM for Chrome on Android) end-to-end
@@ -77,6 +80,7 @@ dotnet test --solution FinanceManager.slnx
 | `Anthropic__ApiKey` | Claude API key for the categorisation and the monthly report; without it only rules sort and reports have figures only |
 | `Anthropic__Model` | default `claude-opus-5-5` |
 | `Anthropic__ReportEffort` | effort for the monthly report, default `medium` (categorisation: `Anthropic__Effort`, default `low`) |
+| `Anthropic__ChatEffort` | effort for the chat, default `medium` |
 
 ## Enable Banking setup
 

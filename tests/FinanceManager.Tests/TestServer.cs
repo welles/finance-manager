@@ -48,6 +48,7 @@ public sealed class TestServer(
             // Never the real Claude API, even with Anthropic__ApiKey in the environment; tests that need one bring a fake.
             s.Replace(ServiceDescriptor.Singleton<FinanceManager.Web.Services.ICategoryClassifier>(new FakeClassifier { IsConfigured = false }));
             s.Replace(ServiceDescriptor.Singleton<FinanceManager.Web.Services.IReportWriter>(new FakeReportWriter { IsConfigured = false }));
+            s.Replace(ServiceDescriptor.Singleton<FinanceManager.Web.Services.Chat.IChatModel>(new FakeChatModel { IsConfigured = false }));
             services?.Invoke(s);
         });
     }

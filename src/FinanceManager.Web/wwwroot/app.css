@@ -195,3 +195,11 @@ html, body {
 .fm-viz table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; color: var(--ink-primary); margin-top: 6px; }
 .fm-viz th, .fm-viz td { padding: 4px 6px; border-bottom: 1px solid var(--grid); text-align: right; font-variant-numeric: tabular-nums; }
 .fm-viz th:first-child, .fm-viz td:first-child { text-align: left; }
+
+/* Chat: questions right, answers left; text as written (line breaks, "- " lists). */
+.fm-chat { display: flex; flex-direction: column; gap: 8px; }
+.fm-chat-msg { max-width: min(46rem, 92%); padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.fm-chat-user { align-self: flex-end; background: var(--mud-palette-primary); color: var(--mud-palette-primary-text); border-bottom-right-radius: 4px; }
+.fm-chat-answer { align-self: flex-start; background: var(--mud-palette-surface); border: 1px solid var(--mud-palette-lines-default); border-bottom-left-radius: 4px; }
+.fm-chat-error { align-self: flex-start; color: var(--mud-palette-error); border: 1px solid var(--mud-palette-error); }
+.fm-chat-step { display: flex; align-items: center; color: var(--mud-palette-text-secondary); }

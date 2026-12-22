@@ -15,6 +15,9 @@ public sealed class ClaudeOptions
     /// <summary>The monthly report weighs figures against each other.</summary>
     public string ReportEffort { get; set; } = "medium";
 
+    /// <summary>The chat looks things up with tools and weighs figures.</summary>
+    public string ChatEffort { get; set; } = "medium";
+
     /// <summary>Bookings per request.</summary>
     public int BatchSize { get; set; } = 40;
 
