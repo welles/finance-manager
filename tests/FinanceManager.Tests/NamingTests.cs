@@ -526,6 +526,21 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_double_debit_is_found_although_Claude_guessed_two_names()
+    {
+        _model.Names["Nr 1"] = new("Kiosk am Eck", false, "", false);
+        _model.Names["Nr 2"] = new("Trinkhalle", false, "", false);
+        await Add("XY 77", "Nr 1", -20_00, "2026-06-13");
+        await Add("XY 77", "Nr 2", -20_00, "2026-06-14");
+        await Namer.RunAsync();
+
+        await _server.Get<FinanceManager.Web.Notifications.AlertService>().CheckAsync();
+
+        await using var db = _server.Db();
+        Assert.StartsWith("2 × 20,00 € an XY am", (await db.Notifications.SingleAsync()).Body);
+    }
+
+    [Fact]
     public async Task An_unrecognised_booking_is_no_double_debit_of_two_merchants()
     {
         _model.Names["Spotify"] = new("Spotify", false, "", true);

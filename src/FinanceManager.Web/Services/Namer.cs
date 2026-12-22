@@ -32,7 +32,16 @@ public sealed class Namer(
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var start = await db.GetStartDateAsync(ct);
-            changed += await ApplyKnownAsync(db, start, ct);
+            // Together with the correction of a name: it may remove the counterparty about to be set.
+            await names.WriteLock.WaitAsync(ct);
+            try
+            {
+                changed += await ApplyKnownAsync(db, start, ct);
+            }
+            finally
+            {
+                names.WriteLock.Release();
+            }
             if (model.IsConfigured) await NameBookingsAsync(db, start, n => changed += n, ct);
             changed += await NameSubscriptionsAsync(db, ct);
             // Names a changed bank text or a better answer left behind: Claude must not be told them any more.
