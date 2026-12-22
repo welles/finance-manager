@@ -18,6 +18,7 @@ public sealed class FakePictureModel : IPictureModel
     public List<DrawingRequest> Drawn { get; } = [];
     public HashSet<string> Unusable { get; } = [];
     public HashSet<string> Unanswerable { get; } = [];
+    public HashSet<string> LeftOut { get; } = [];
     public Exception? FailWith { get; set; }
 
     public Task<IReadOnlyDictionary<int, string>> FindMotifsAsync(IReadOnlyList<string> known, IReadOnlyList<MotifItem> items, CancellationToken ct)
@@ -26,7 +27,7 @@ public sealed class FakePictureModel : IPictureModel
         Asked.Add(items);
         if (FailWith is { } e) throw e;
         if (items.Any(i => Unanswerable.Contains(i.Purpose))) throw new ClassifierAnswerException("declined");
-        return Task.FromResult<IReadOnlyDictionary<int, string>>(items.Where(i => Motifs.ContainsKey(i.Purpose)).ToDictionary(i => i.Id, i => Motifs[i.Purpose]));
+        return Task.FromResult<IReadOnlyDictionary<int, string>>(items.Where(i => !LeftOut.Contains(i.Purpose)).ToDictionary(i => i.Id, i => Motifs.GetValueOrDefault(i.Purpose, "")));
     }
 
     public Task<string> DrawAsync(DrawingRequest request, CancellationToken ct)
@@ -190,11 +191,13 @@ public sealed class PictureTests : IAsyncDisposable
         Assert.Equal(1, await Painter.RunAsync());
     }
 
-    [Fact]
-    public async Task Unreachable_Claude_costs_no_attempt_and_no_drawing_of_the_day()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unreachable_Claude_costs_no_attempt_and_no_drawing_of_the_day(bool timeout)
     {
         await OnlyCategories("Wohnen");
-        _model.FailWith = new HttpRequestException("down");
+        _model.FailWith = timeout ? new TaskCanceledException("timeout") : new HttpRequestException("down");
         await Painter.RunAsync();
         _model.FailWith = null;
         Assert.Equal(0, await Painter.RunAsync()); // pauses
@@ -274,6 +277,39 @@ public sealed class PictureTests : IAsyncDisposable
         _server.Time.Advance(PicturePainter.RetryAfter);
         await Painter.RunAsync();
         Assert.Equal(2 * once + 1, _model.Asked.Count);
+    }
+
+    [Fact]
+    public async Task A_single_purpose_without_an_answer_is_asked_again_later()
+    {
+        await OnlyCategories("Wohnen");
+        _model.Motifs["ICE"] = "Zugticket";
+        _model.Unanswerable.Add("ICE");
+        var id = await Add("Bahn", "ICE");
+        await Painter.RunAsync();
+        await Painter.RunAsync();
+        Assert.Single(_model.Asked);
+
+        _model.Unanswerable.Clear();
+        _server.Time.Advance(PicturePainter.RetryAfter);
+        await Painter.RunAsync();
+
+        Assert.Equal((PictureKind.Motif, "Zugticket"), Book.For(await Get(id)));
+    }
+
+    [Fact]
+    public async Task A_purpose_the_answer_leaves_out_is_asked_once_more_and_then_settled()
+    {
+        _model.Motifs["Miete"] = "Miete";
+        _model.LeftOut.Add("Kaution");
+        await Add("Vermieter", "Miete");
+        await Add("Vermieter", "Kaution");
+
+        await Painter.RunAsync();
+        await Painter.RunAsync();
+
+        Assert.Equal([2, 1], _model.Asked.Select(a => a.Count));
+        Assert.NotNull(Book.Find(PictureKind.Motif, "Miete"));
     }
 
     [Fact]
