@@ -2,6 +2,9 @@
 @using FinanceManager.Web.Services
 @inject RecurringPayments Finder
 @inject TimeProvider Time
+@inject NameService Names
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 
 <PageTitle>Fixkosten · Finanzen</PageTitle>
 
@@ -38,9 +41,9 @@ else
                 <MudListItem T="string">
                     <div class="fm-transaction">
                         <div class="fm-transaction-text">
-                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.Label</MudText>
+                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
-                                @Name(p.Interval) · zuletzt @p.LastDate.ToString("d. MMM yyyy", Format.German) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)@(p.Category is { } c ? " · " + c : "")
+                                @(p.Title is null || p.Title == p.Label ? "" : p.Label + " · ")@Name(p.Interval) · zuletzt @p.LastDate.ToString("d. MMM yyyy", Format.German) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)@(p.Category is { } c ? " · " + c : "")
                             </MudText>
                             @if (p.Increased)
                             {
@@ -54,6 +57,8 @@ else
                                 <MudText Typo="Typo.caption" Class="fm-category">@Format.Money(p.MonthlyCost) / Monat</MudText>
                             }
                         </div>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{p.ShownTitle} umbenennen")"
+                                       OnClick="() => Rename(p)" />
                     </div>
                 </MudListItem>
             }
@@ -65,6 +70,24 @@ else
     private List<RecurringPayment>? _payments;
 
     protected override async Task OnInitializedAsync() => _payments = await Finder.FindAsync();
+
+    private async Task Rename(RecurringPayment payment)
+    {
+        var dialog = await Dialogs.ShowAsync<SubscriptionDialog>("Name",
+            new DialogParameters<SubscriptionDialog> { { x => x.Payment, payment } },
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: string name }) return;
+        try
+        {
+            await Names.RenameSubscriptionAsync(payment, name);
+            _payments = await Finder.FindAsync();
+            Snackbar.Add("Gespeichert", Severity.Success);
+        }
+        catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Snackbar.Add("Gerade nicht möglich. Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
+    }
 
     private static string Name(Interval interval) => interval switch
     {

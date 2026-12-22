@@ -29,6 +29,9 @@ builder.Services.AddSingleton<FinanceManager.Web.Services.ICategoryClassifier, F
 builder.Services.AddSingleton<FinanceManager.Web.Services.CategoryService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.StartDateService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.Categorizer>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.INamingModel, FinanceManager.Web.Services.ClaudeNamingModel>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Namer>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.NameService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.DashboardQueries>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));

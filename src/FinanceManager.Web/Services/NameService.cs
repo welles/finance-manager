@@ -1,0 +1,105 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>The user's corrections of names, and what they share with <see cref="Namer"/>.</summary>
+public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, CategoryService categories, TimeProvider time)
+{
+    public const int MaxName = 100;
+    public const int MaxPurpose = 200;
+
+    /// <summary>Held while counterparties are looked up and added: two writers must not add the same one.</summary>
+    internal SemaphoreSlim WriteLock { get; } = new(1, 1);
+
+    /// <summary>The user's names for a booking. A changed counterparty goes for every booking spelled like this one, now
+    /// and in future (not behind payment services); the purpose for this booking only.</summary>
+    public async Task SaveAsync(int transactionId, string? name, string? purpose, CancellationToken ct = default)
+    {
+        await WriteLock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var t = await db.Transactions.Include(x => x.Counterparty).SingleAsync(x => x.Id == transactionId, ct);
+            var before = t.CounterpartyId;
+            name = Cut(name, MaxName);
+            if (name is null) t.CounterpartyId = null;
+            else if (name != (t.Counterparty?.Name ?? t.CounterpartyName?.Trim()))
+            {
+                var counterparty = await GetOrAddAsync(db, name, isPerson: t.Counterparty?.IsPerson ?? false, ct);
+                // The same name in another case: the user's writing wins.
+                counterparty.Name = name;
+                await db.SaveChangesAsync(ct);
+                t.CounterpartyId = counterparty.Id;
+                if (CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key))
+                {
+                    var alias = await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
+                    if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
+                    (alias.CounterpartyId, alias.ByUser) = (counterparty.Id, true);
+                    var others = (await db.Transactions.AsNoTracking()
+                            .Where(x => x.Id != t.Id && (x.NamingSource != NamingSource.User || x.CounterpartyId == before))
+                            .Select(x => new { x.Id, x.CounterpartyName, x.CounterpartyIban }).ToListAsync(ct))
+                        .Where(x => CounterpartyKey.For(x.CounterpartyName, x.CounterpartyIban) == key).Select(x => x.Id).ToList();
+                    await db.Transactions.Where(x => others.Contains(x.Id))
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.CounterpartyId, counterparty.Id).SetProperty(x => x.NamingUnsure, false), ct);
+                }
+            }
+            purpose = Cut(purpose, MaxPurpose);
+            t.DisplayPurpose = purpose == Cut(t.RemittanceInformation, MaxPurpose) ? null : purpose;
+            t.NamingSource = NamingSource.User;
+            t.NamingUnsure = false;
+            await db.SaveChangesAsync(ct);
+            // Nobody goes by the old name any more.
+            await db.Counterparties.Where(c => c.Id == before && !db.Transactions.Any(x => x.CounterpartyId == c.Id)
+                && !db.CounterpartyAliases.Any(a => a.CounterpartyId == c.Id)).ExecuteDeleteAsync(ct);
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+        categories.NotifyChanged();
+    }
+
+    /// <summary>The user's name for a recurring payment, also the purpose of its bookings.</summary>
+    public async Task RenameSubscriptionAsync(RecurringPayment payment, string name, CancellationToken ct = default)
+    {
+        if (payment.Counterparty is not { } key || Cut(name, MaxName) is not { } title) return;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var names = await db.SubscriptionNames.Where(s => s.CounterpartyKey == key).ToListAsync(ct);
+        // The one it carries now; a second contract at the same counterparty keeps its own.
+        var stored = names.Where(s => payment.Title is not null && s.Name == payment.Title)
+            .OrderBy(s => Math.Abs(s.AmountMinor - payment.LastMinor)).FirstOrDefault();
+        if (stored is null) db.SubscriptionNames.Add(stored = new SubscriptionName { CounterpartyKey = key, Name = title });
+        (stored.Name, stored.AmountMinor, stored.Guess, stored.ByUser) = (title, payment.LastMinor, null, true);
+        await db.SaveChangesAsync(ct);
+        await SetPurposeAsync(db, payment, title, ct);
+        categories.NotifyChanged();
+    }
+
+    internal static async Task<int> SetPurposeAsync(AppDbContext db, RecurringPayment payment, string title, CancellationToken ct)
+    {
+        var ids = payment.Bookings ?? [];
+        return await db.Transactions.From(await db.GetStartDateAsync(ct))
+            .Where(t => ids.Contains(t.Id) && t.NamingSource != NamingSource.User && t.DisplayPurpose != title)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.DisplayPurpose, title), ct);
+    }
+
+    /// <summary>The counterparty of that name (in any case), added if there is none; call with <see cref="WriteLock"/>.</summary>
+    internal async Task<Counterparty> GetOrAddAsync(AppDbContext db, string name, bool isPerson, CancellationToken ct)
+    {
+        var lower = name.ToLowerInvariant();
+        var counterparty = await db.Counterparties.FirstOrDefaultAsync(c => AppDbContext.Lower(c.Name) == lower, ct);
+        if (counterparty is not null) return counterparty;
+        counterparty = new Counterparty { Name = name, IsPerson = isPerson, CreatedAt = time.GetUtcNow() };
+        db.Counterparties.Add(counterparty);
+        await db.SaveChangesAsync(ct);
+        return counterparty;
+    }
+
+    /// <summary>Trimmed and shortened; null for nothing.</summary>
+    internal static string? Cut(string? text, int length)
+    {
+        text = text?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text.Length > length ? text[..length].TrimEnd() : text;
+    }
+}

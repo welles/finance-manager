@@ -71,11 +71,11 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .ToList();
         var bookings = await db.Transactions.From(start).AsNoTracking()
             .Where(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end)
-            .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
+            .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Shown = t.Counterparty!.Name, Category = t.Category!.Name })
             .ToListAsync(ct);
 
         // IBANs stay on the server: a counterparty known only by its IBAN (or named by one) goes by what it was.
-        static string Name(string? name, string? iban) => CounterpartyKey.For(name, iban) switch
+        static string Name(string? shown, string? name, string? iban) => shown is not null ? NoIban(shown) : CounterpartyKey.For(name, iban) switch
         {
             null => Unknown,
             var key when key.StartsWith("iban:", StringComparison.Ordinal) => WithoutName,
@@ -84,26 +84,26 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         };
         List<CounterpartyTotal> Top(bool outgoing) => bookings
             .Where(b => outgoing ? b.AmountMinor < 0 : b.AmountMinor > 0)
-            .GroupBy(b => CounterpartyKey.For(b.CounterpartyName, b.CounterpartyIban) ?? "")
+            .GroupBy(b => b.Shown is { } shown ? "name:" + shown : CounterpartyKey.For(b.CounterpartyName, b.CounterpartyIban) ?? "")
             .Select(g =>
             {
                 var latest = g.OrderByDescending(b => b.BookingDate).First();
-                return new CounterpartyTotal(Name(latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
+                return new CounterpartyTotal(Name(latest.Shown, latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
                     g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null),
-                    Searchable: Name(latest.CounterpartyName, latest.CounterpartyIban) is var shown && shown is not (Unknown or WithoutName)
+                    Searchable: Name(latest.Shown, latest.CounterpartyName, latest.CounterpartyIban) is var shown && shown is not (Unknown or WithoutName)
                         && !shown.Contains(IbanMask.Placeholder, StringComparison.Ordinal));
             })
             .OrderByDescending(t => t.Amount).ThenBy(t => t.Name).Take(TopCount).ToList();
 
         var largest = bookings.Where(b => b.AmountMinor < 0).OrderBy(b => b.AmountMinor).ThenBy(b => b.BookingDate).Take(LargestCount)
-            .Select(b => new LargeExpense(Name(b.CounterpartyName, b.CounterpartyIban), -b.AmountMinor / 100m, b.BookingDate, b.Category))
+            .Select(b => new LargeExpense(Name(b.Shown, b.CounterpartyName, b.CounterpartyIban), -b.AmountMinor / 100m, b.BookingDate, b.Category))
             .ToList();
 
         // As at the end of the month (later payments, already booked in the following month, do not hide it), and only
         // where the new price started in this month: the next payments at that price are no news.
         var prices = (await recurring.FindAsync(ct, asOf: end.AddDays(-1)))
             .Where(p => p.Increased && p.PriceSince >= month && p.PriceSince < end)
-            .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? WithoutName : NoIban(p.Label),
+            .Select(p => new PriceChange(p.Title is null && p.OnlyIban ? WithoutName : NoIban(p.ShownTitle),
                 p.PreviousAmount!.Value, p.LastAmount))
             .ToList();
 

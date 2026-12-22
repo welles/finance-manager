@@ -29,11 +29,11 @@ else
                             }
                             else
                             {
-                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@(t.CounterpartyName ?? t.BankTransactionCode ?? "Unbekannt")</MudText>
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@t.ShownName</MudText>
                             }
                             @{
                                 // The purpose first: on a phone the end is cut off.
-                                var details = string.Join(" · ", new[] { t.RemittanceInformation, ShowAccount ? t.Account?.Label : null }
+                                var details = string.Join(" · ", new[] { t.ShownPurpose, ShowAccount ? t.Account?.Label : null }
                                     .Where(s => !string.IsNullOrEmpty(s)));
                             }
                             @if (details.Length > 0)
@@ -76,7 +76,7 @@ else
     private static readonly Dictionary<string, object> NoAttributes = [];
 
     private static Dictionary<string, object> ButtonAttributes(Transaction t) => Editable(t)
-        ? new() { ["role"] = "button", ["tabindex"] = "0", ["title"] = "Kategorie ändern" }
+        ? new() { ["role"] = "button", ["tabindex"] = "0", ["title"] = "Name, Zweck und Kategorie ändern" }
         : NoAttributes;
 
     private async Task KeyDown(KeyboardEventArgs e, Transaction t)
@@ -87,7 +87,7 @@ else
     private async Task Edit(Transaction t)
     {
         if (!Editable(t)) return;
-        await Dialogs.ShowAsync<CategoryDialog>("Kategorie",
+        await Dialogs.ShowAsync<CategoryDialog>("Buchung",
             new DialogParameters<CategoryDialog> { { x => x.Transaction, t } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
     }

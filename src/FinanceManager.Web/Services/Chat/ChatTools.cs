@@ -112,7 +112,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         var rows = await query.OrderByDescending(t => t.BookingDate).ThenByDescending(t => t.Id).Take(limit)
             .Select(t => new
             {
-                t.BookingDate, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, t.RemittanceInformation, t.AccountId,
+                t.BookingDate, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, Shown = t.Counterparty!.Name, t.RemittanceInformation, t.DisplayPurpose, t.AccountId,
                 Category = t.Category!.Name, t.TransferAccountId, t.Status,
             })
             .ToListAsync(ct);
@@ -127,8 +127,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
             {
                 date = Day(r.BookingDate),
                 amount = r.AmountMinor / 100m,
-                counterparty = Counterparty(r.CounterpartyName, r.CounterpartyIban),
-                purpose = Purpose(r.RemittanceInformation),
+                counterparty = Counterparty(r.Shown, r.CounterpartyName, r.CounterpartyIban),
+                purpose = Purpose(r.DisplayPurpose ?? r.RemittanceInformation),
                 category = r.Category,
                 account = accounts.GetValueOrDefault(r.AccountId),
                 transfer_to_own_account = r.TransferAccountId is { } other ? accounts.GetValueOrDefault(other) ?? "eigenes Konto" : null,
@@ -145,24 +145,24 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         // Booked only, like the dashboard's figures, the report and the alerts.
         var rows = await (await FilterAsync(db, input, includeTransfers: false, ct))
             .Where(t => t.Status == TransactionStatus.Booked)
-            .Select(t => new { t.BookingDate, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
+            .Select(t => new { t.BookingDate, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, Shown = t.Counterparty!.Name, Category = t.Category!.Name })
             .ToListAsync(ct);
 
-        Func<(DateOnly Date, string? Name, string? Iban, string? Category), string> key = groupBy switch
+        Func<(DateOnly Date, string? Shown, string? Name, string? Iban, string? Category), string> key = groupBy switch
         {
             "category" => r => r.Category ?? "Ohne Kategorie",
             "month" => r => r.Date.ToString("yyyy-MM", CultureInfo.InvariantCulture),
             // By the counterparty key, so card payments with changing numbers end up together.
-            "counterparty" => r => CounterpartyKey.For(r.Name, r.Iban) ?? "",
+            "counterparty" => r => r.Shown is { } shown ? "name:" + shown : CounterpartyKey.For(r.Name, r.Iban) ?? "",
             _ => throw new ArgumentException("group_by must be category, counterparty or month."),
         };
-        var groups = rows.GroupBy(r => key((r.BookingDate, r.CounterpartyName, r.CounterpartyIban, r.Category)))
+        var groups = rows.GroupBy(r => key((r.BookingDate, r.Shown, r.CounterpartyName, r.CounterpartyIban, r.Category)))
             .Select(g =>
             {
                 var latest = g.OrderByDescending(r => r.BookingDate).First();
                 return new
                 {
-                    group = groupBy == "counterparty" ? Counterparty(latest.CounterpartyName, latest.CounterpartyIban) : g.Key,
+                    group = groupBy == "counterparty" ? Counterparty(latest.Shown, latest.CounterpartyName, latest.CounterpartyIban) : g.Key,
                     income = g.Where(r => r.AmountMinor > 0).Sum(r => r.AmountMinor) / 100m,
                     expenses = -g.Where(r => r.AmountMinor < 0).Sum(r => r.AmountMinor) / 100m,
                     bookings = g.Count(),
@@ -215,7 +215,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         var payments = await recurring.FindAsync(ct);
         return JsonSerializer.Serialize(payments.Select(p => new
         {
-            name = p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? WithoutName : NoIban(p.Label),
+            name = p.Title is null && p.OnlyIban ? WithoutName : NoIban(p.ShownTitle),
+            counterparty = p.Title is null ? null : p.OnlyIban ? WithoutName : NoIban(p.Label),
             category = p.Category,
             interval = p.Interval.ToString(),
             last_amount = p.LastAmount,
@@ -240,7 +241,9 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         {
             var lower = text.Trim().ToLowerInvariant();
             query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(lower)
-                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(lower));
+                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(lower)
+                || AppDbContext.Lower(t.Counterparty!.Name)!.Contains(lower)
+                || AppDbContext.Lower(t.DisplayPurpose)!.Contains(lower));
         }
         if (String(input, "category") is { Length: > 0 } category)
         {
@@ -259,7 +262,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
 
     private const string WithoutName = "Überweisung ohne Namen";
 
-    private static string Counterparty(string? name, string? iban) => CounterpartyKey.For(name, iban) switch
+    private static string Counterparty(string? shown, string? name, string? iban) => shown is not null ? NoIban(shown) : CounterpartyKey.For(name, iban) switch
     {
         null => "Unbekannt",
         var key when key.StartsWith("iban:", StringComparison.Ordinal) => WithoutName,

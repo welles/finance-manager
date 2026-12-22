@@ -44,6 +44,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 - [x] **Start date** (settings): earlier bookings are not listed, summed up or sorted by Claude; they stay stored, so
       transfers, recurring payments and unusual amounts are still recognised with the history (a recurring payment's last
       date or former price, also in the chat and the report, and the comparison in an alert may lie before it)
+- [x] **Readable names**: after every sync Claude names who a booking was with (one counterparty for all spellings and
+      IBANs, e.g. all EDEKA markets; the merchant behind PayPal and the like) and what for, and what a recurring payment
+      is for. Known spellings need no question. The bank's texts stay stored and searchable, rules and detections work on
+      them; corrections (booking dialog, *Fixkosten*) are never overwritten
 - [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes

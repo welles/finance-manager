@@ -6,13 +6,14 @@ using Microsoft.Extensions.Options;
 namespace FinanceManager.Web.Banking;
 
 /// <summary>Runs the sync every <see cref="SyncOptions.Interval"/> after the last one, and right away when asked;
-/// sorts new bookings, checks reminders and alerts and writes the monthly report at start and after every sync.</summary>
+/// names and sorts new bookings, checks reminders and alerts and writes the monthly report at start and after every sync.</summary>
 public sealed class SyncWorker(
     SyncService sync,
     SyncTrigger trigger,
     ReminderService reminders,
     AlertService alerts,
     ReportService reports,
+    FinanceManager.Web.Services.Namer namer,
     FinanceManager.Web.Services.Categorizer categorizer,
     IDbContextFactory<AppDbContext> dbFactory,
     IOptions<SyncOptions> options,
@@ -29,7 +30,8 @@ public sealed class SyncWorker(
         {
             // Reminders first: they are quick, sorting the history with Claude may take minutes.
             await CheckRemindersAsync(stoppingToken);
-            var syncRequested = await CategorizeAsync(stoppingToken);
+            var syncRequested = await RunInterruptibleAsync("Naming", namer.RunAsync, CategorizeTimeLimit, stoppingToken);
+            if (!syncRequested) syncRequested = await CategorizeAsync(stoppingToken);
             // After sorting: budget alerts need the categories of the new bookings.
             await CheckAlertsAsync(stoppingToken);
             // Also after sorting: the report sums up by category. Not while a requested sync waits.

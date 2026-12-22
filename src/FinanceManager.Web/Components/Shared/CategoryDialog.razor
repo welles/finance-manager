@@ -1,21 +1,29 @@
 @using FinanceManager.Web.Data
 @using FinanceManager.Web.Services
 @inject CategoryService Categories
+@inject NameService Names
 @inject ISnackbar Snackbar
 
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
             <MudStack Spacing="0">
-                <MudText Typo="Typo.subtitle1">@(Transaction.CounterpartyName ?? Transaction.BankTransactionCode ?? "Unbekannt")</MudText>
+                <MudText Typo="Typo.subtitle1">@Transaction.ShownName</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
                     @Format.SignedMoney(Transaction.Amount, Transaction.Currency) · @Transaction.BookingDate.ToString("d. MMMM yyyy", Format.German)
                 </MudText>
                 @if (!string.IsNullOrEmpty(Transaction.RemittanceInformation))
                 {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@Transaction.RemittanceInformation</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @string.Join(" · ", new[] { Transaction.CounterpartyName, Transaction.RemittanceInformation }.Where(s => !string.IsNullOrEmpty(s)))</MudText>
+                }
+                else if (Transaction.Counterparty is not null)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @Transaction.CounterpartyName</MudText>
                 }
             </MudStack>
+            <MudTextField @bind-Value="_name" Label="Empfänger/Absender" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxName"
+                          HelperText="@(_key is not null && CounterpartyKey.SuggestRule(_key) ? "Gilt für alle Buchungen mit dieser Schreibweise." : "Gilt nur für diese Buchung.")" />
+            <MudTextField @bind-Value="_purpose" Label="Zweck" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxPurpose" />
             <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
                 <MudSelectItem T="int?" Value="null">Keine (nicht automatisch zuordnen)</MudSelectItem>
                 @foreach (var category in _categories)
@@ -26,7 +34,7 @@
             @if (_key is not null)
             {
                 <MudCheckBox T="bool" @bind-Value="_remember" Dense="true" Color="Color.Primary"
-                             Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
+                             Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.Counterparty?.Name ?? Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">
                     @(CounterpartyKey.SuggestRule(_key)
                         ? "Ordnet auch die bisherigen und künftigen Buchungen dieser Gegenpartei so zu (außer deinen eigenen Zuordnungen)."
@@ -58,12 +66,16 @@
     private string? _key;
     private bool _remember;
     private bool _busy;
+    private string? _name;
+    private string? _purpose;
 
     protected override async Task OnInitializedAsync()
     {
         _categories = await Categories.GetCategoriesAsync();
         _categoryId = Transaction.CategoryId;
         _key = CounterpartyKey.For(Transaction);
+        _name = Transaction.Counterparty?.Name ?? Transaction.CounterpartyName;
+        _purpose = Transaction.ShownPurpose;
         // Off by default: a rule re-sorts every booking of this counterparty, which the user should choose knowingly.
         _remember = false;
     }
@@ -73,7 +85,12 @@
         _busy = true;
         try
         {
-            await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
+            var renamed = _name?.Trim() != (Transaction.Counterparty?.Name ?? Transaction.CounterpartyName)?.Trim()
+                || _purpose?.Trim() != Transaction.ShownPurpose?.Trim();
+            if (renamed) await Names.SaveAsync(Transaction.Id, _name, _purpose);
+            // Only the names corrected: that is no choice of a category.
+            if (!renamed || _remember || _categoryId != Transaction.CategoryId)
+                await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
             Snackbar.Add(_remember && _categoryId is not null ? "Gespeichert und für künftige Buchungen gemerkt" : "Gespeichert", Severity.Success);
             Dialog.Close(DialogResult.Ok(_categoryId));
         }

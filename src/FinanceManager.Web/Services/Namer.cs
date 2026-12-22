@@ -1,0 +1,201 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>Gives new bookings readable names after every sync: known spellings at once, the rest by Claude; then the
+/// recurring payments. Bookings before the start date and transfers between own accounts are left out, pending ones only
+/// get names already known (the next sync replaces them).</summary>
+public sealed class Namer(
+    IDbContextFactory<AppDbContext> dbFactory,
+    INamingModel model,
+    NameService names,
+    RecurringPayments recurring,
+    CategoryService categories,
+    IOptions<ClaudeOptions> options,
+    ILogger<Namer> log)
+{
+    /// <summary>Known counterparties Claude is told, the latest ones: enough for a household, bounded for the cost.</summary>
+    private const int MaxKnown = 500;
+
+    /// <summary>Single bookings without a usable answer before the setup, not the bookings, is taken to be the problem.</summary>
+    private const int MaxFailures = 3;
+
+    private readonly SemaphoreSlim _lock = new(1, 1);
+
+    public async Task RunAsync(CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        var changed = 0;
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var start = await db.GetStartDateAsync(ct);
+            changed += await ApplyKnownAsync(db, start, ct);
+            if (model.IsConfigured) await NameBookingsAsync(db, start, n => changed += n, ct);
+            changed += await NameSubscriptionsAsync(db, ct);
+        }
+        finally
+        {
+            _lock.Release();
+            // Also after a run cut off part way: what was written shows at once.
+            if (changed > 0) categories.NotifyChanged();
+        }
+    }
+
+    private static async Task<int> ApplyKnownAsync(AppDbContext db, DateOnly? start, CancellationToken ct)
+    {
+        var aliases = await db.CounterpartyAliases.AsNoTracking().ToDictionaryAsync(a => a.Key, a => a.CounterpartyId, ct);
+        if (aliases.Count == 0) return 0;
+        var open = await db.Transactions.From(start).AsNoTracking()
+            .Where(t => t.CounterpartyId == null && t.TransferAccountId == null && t.NamingSource != NamingSource.User)
+            .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct);
+        var changed = 0;
+        foreach (var group in open.Select(t => (t.Id, Key: CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)))
+                     .Where(t => t.Key is not null && aliases.ContainsKey(t.Key)).GroupBy(t => aliases[t.Key!], t => t.Id))
+        {
+            var ids = group.ToList();
+            changed += await db.Transactions.Where(t => ids.Contains(t.Id) && t.CounterpartyId == null && t.NamingSource != NamingSource.User)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, group.Key), ct);
+        }
+        return changed;
+    }
+
+    /// <param name="written">Told after each batch, so that a run cut off later still counts it.</param>
+    private async Task NameBookingsAsync(AppDbContext db, DateOnly? start, Action<int> written, CancellationToken ct)
+    {
+        var open = await db.Transactions.From(start).AsNoTracking()
+            .Where(t => t.NamingSource == NamingSource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked)
+            .OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
+            .Select(t => new { t.Id, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, t.RemittanceInformation, t.BankTransactionCode })
+            .ToListAsync(ct);
+        var keys = open.ToDictionary(t => t.Id, t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban));
+        var batches = new Stack<int[]>(open.Select(t => t.Id).Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
+        var byId = open.ToDictionary(t => t.Id);
+        var failed = new List<int>();
+        var answered = false;
+        while (batches.TryPop(out var batch))
+        {
+            // Read anew for each batch: what the one before found (or the user corrected) helps this one.
+            var aliases = await db.CounterpartyAliases.AsNoTracking().Include(a => a.Counterparty).ToDictionaryAsync(a => a.Key, a => a.Counterparty.Name, ct);
+            var known = await db.Counterparties.AsNoTracking().OrderByDescending(c => c.Id).Take(MaxKnown).Select(c => c.Name).ToListAsync(ct);
+            var items = batch.Select(id => byId[id]).Select(t => new NamingItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName,
+                t.RemittanceInformation, t.BankTransactionCode, keys[t.Id] is { } key ? aliases.GetValueOrDefault(key) : null)).ToList();
+            IReadOnlyDictionary<int, BookingName> answers;
+            try
+            {
+                answers = await model.NameBookingsAsync(known, items, ct);
+                answered = true;
+            }
+            catch (ClassifierAnswerException e)
+            {
+                // Tried again in halves; a single booking that fails keeps the bank's texts.
+                log.LogWarning(e, "Claude could not name a batch of {Count} bookings", batch.Length);
+                if (batch.Length > 1)
+                {
+                    batches.Push(batch[(batch.Length / 2)..]);
+                    batches.Push(batch[..(batch.Length / 2)]);
+                }
+                else
+                {
+                    failed.Add(batch[0]);
+                    if (!answered && failed.Count >= MaxFailures) break;
+                }
+                continue;
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Network, API key, overload: the rest stays open for the next run.
+                log.LogWarning(e, "Naming with Claude failed");
+                break;
+            }
+            await names.WriteLock.WaitAsync(ct);
+            try
+            {
+                foreach (var id in batch)
+                    // Left out of the answer: named by nobody, not asked again.
+                    await StoreAsync(db, id, keys[id], answers.GetValueOrDefault(id) ?? new BookingName("", false, "", true), ct);
+            }
+            finally
+            {
+                names.WriteLock.Release();
+            }
+            written(batch.Length);
+        }
+        if (answered && failed.Count > 0)
+            await Open(db).Where(t => failed.Contains(t.Id)).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingSource, NamingSource.Ai), ct);
+    }
+
+    private async Task StoreAsync(AppDbContext db, int id, string? key, BookingName answer, CancellationToken ct)
+    {
+        // Corrected while Claude was asked: its answer must not even leave a counterparty behind.
+        if (!await Open(db).AnyAsync(t => t.Id == id, ct)) return;
+        // Behind a payment service every booking may be another merchant: its spelling says nothing.
+        var spelling = key is not null && CounterpartyKey.SuggestRule(key) ? key : null;
+        var known = spelling is null ? null
+            : await db.CounterpartyAliases.AsNoTracking().Where(a => a.Key == spelling).Select(a => (int?)a.CounterpartyId).SingleOrDefaultAsync(ct);
+        var counterparty = known;
+        if (counterparty is null && NameService.Cut(answer.Name, NameService.MaxName) is { } name)
+        {
+            counterparty = (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
+            // A guess is not learnt: the next booking may tell more.
+            if (spelling is not null && answer.Sure)
+            {
+                db.CounterpartyAliases.Add(new CounterpartyAlias { Key = spelling, CounterpartyId = counterparty.Value });
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        var purpose = NameService.Cut(answer.Purpose, NameService.MaxPurpose);
+        await Open(db).Where(t => t.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.CounterpartyId, counterparty).SetProperty(t => t.DisplayPurpose, purpose)
+            .SetProperty(t => t.NamingUnsure, !answer.Sure).SetProperty(t => t.NamingSource, NamingSource.Ai), ct);
+    }
+
+    /// <summary>Still to be named: not corrected by the user or found to be a transfer meanwhile.</summary>
+    private static IQueryable<Transaction> Open(AppDbContext db) =>
+        db.Transactions.Where(t => t.NamingSource == NamingSource.None && t.TransferAccountId == null);
+
+    /// <summary>Asks for the names of new recurring payments, and keeps the known ones on their bookings and amounts.</summary>
+    private async Task<int> NameSubscriptionsAsync(AppDbContext db, CancellationToken ct)
+    {
+        var payments = (await recurring.FindAsync(ct)).Where(p => p.Counterparty is not null).ToList();
+        var open = payments.Where(p => p.Title is null).ToList();
+        if (model.IsConfigured && open.Count > 0)
+        {
+            var items = new List<SubscriptionItem>();
+            foreach (var (p, i) in open.Select((p, i) => (p, i)))
+            {
+                var ids = p.Bookings ?? [];
+                var texts = await db.Transactions.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderByDescending(t => t.BookingDate).Take(3)
+                    .Select(t => new { t.CounterpartyName, t.RemittanceInformation }).ToListAsync(ct);
+                items.Add(new SubscriptionItem(i, p.OnlyIban ? "Überweisung ohne Namen" : p.Label,
+                    texts.Select(t => $"{t.CounterpartyName} {t.RemittanceInformation}".Trim()).Where(t => t.Length > 0).Distinct().ToList(),
+                    p.LastAmount, p.Interval, p.Category));
+            }
+            try
+            {
+                foreach (var (i, title) in await model.NameSubscriptionsAsync(items, ct))
+                    if (NameService.Cut(title.Name, NameService.MaxName) is { } name)
+                        db.SubscriptionNames.Add(new SubscriptionName
+                        {
+                            CounterpartyKey = open[i].Counterparty!, AmountMinor = open[i].LastMinor, Name = name,
+                            Guess = NameService.Cut(title.Guess, NameService.MaxName),
+                        });
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogWarning(e, "Naming the recurring payments failed");
+            }
+        }
+        var changed = 0;
+        foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
+        {
+            name.AmountMinor = payment.LastMinor;
+            changed += await NameService.SetPurposeAsync(db, payment, name.Name, ct);
+        }
+        await db.SaveChangesAsync(ct);
+        return changed;
+    }
+}

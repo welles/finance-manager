@@ -98,6 +98,25 @@ public sealed class SyncTests : IAsyncDisposable
         Assert.Equal("Shop GmbH", (await db.Transactions.SingleAsync()).CounterpartyName);
     }
 
+    [Theory]
+    [InlineData(NamingSource.Ai, NamingSource.None, null)]
+    [InlineData(NamingSource.User, NamingSource.User, "Schuhe")]
+    public async Task A_changed_text_is_named_again_unless_the_user_named_it(NamingSource source, NamingSource expected, string? purpose)
+    {
+        await Connect();
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop")];
+        await Sync.SyncAsync();
+        await using (var db = _server.Db())
+            await db.Transactions.ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingSource, source).SetProperty(t => t.DisplayPurpose, "Schuhe"));
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop GmbH")];
+
+        await Sync.SyncAsync();
+
+        await using var after = _server.Db();
+        var stored = await after.Transactions.SingleAsync();
+        Assert.Equal((expected, purpose), (stored.NamingSource, stored.DisplayPurpose));
+    }
+
     [Fact]
     public async Task Pending_transactions_are_replaced_by_their_booking()
     {

@@ -213,6 +213,57 @@ namespace FinanceManager.Web.Data.Migrations
                     b.ToTable("category_rules", (string)null);
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.Counterparty", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsPerson")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("counterparties", (string)null);
+                });
+
+            modelBuilder.Entity("FinanceManager.Web.Data.CounterpartyAlias", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ByUser")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CounterpartyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CounterpartyId");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.ToTable("counterparty_aliases", (string)null);
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.MonthlyReport", b =>
                 {
                     b.Property<int>("Id")
@@ -334,6 +385,38 @@ namespace FinanceManager.Web.Data.Migrations
                     b.ToTable("push_subscriptions", (string)null);
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.SubscriptionName", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AmountMinor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ByUser")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CounterpartyKey")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Guess")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CounterpartyKey");
+
+                    b.ToTable("subscription_names", (string)null);
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.Transaction", b =>
                 {
                     b.Property<int>("Id")
@@ -363,6 +446,9 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<string>("CounterpartyIban")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("CounterpartyId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("CounterpartyName")
                         .HasColumnType("TEXT");
 
@@ -370,11 +456,25 @@ namespace FinanceManager.Web.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DisplayPurpose")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<long>("ImportedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("NamingSource")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("None");
+
+                    b.Property<bool>("NamingUnsure")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("RawJson")
@@ -402,6 +502,8 @@ namespace FinanceManager.Web.Data.Migrations
                     b.HasIndex("BookingDate");
 
                     b.HasIndex("CategoryId");
+
+                    b.HasIndex("CounterpartyId");
 
                     b.HasIndex("TransferAccountId");
 
@@ -432,6 +534,17 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.CounterpartyAlias", b =>
+                {
+                    b.HasOne("FinanceManager.Web.Data.Counterparty", "Counterparty")
+                        .WithMany()
+                        .HasForeignKey("CounterpartyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Counterparty");
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.Transaction", b =>
                 {
                     b.HasOne("FinanceManager.Web.Data.Account", "Account")
@@ -445,6 +558,11 @@ namespace FinanceManager.Web.Data.Migrations
                         .HasForeignKey("CategoryId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("FinanceManager.Web.Data.Counterparty", "Counterparty")
+                        .WithMany()
+                        .HasForeignKey("CounterpartyId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("FinanceManager.Web.Data.Account", "TransferAccount")
                         .WithMany()
                         .HasForeignKey("TransferAccountId")
@@ -453,6 +571,8 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("Category");
+
+                    b.Navigation("Counterparty");
 
                     b.Navigation("TransferAccount");
                 });
