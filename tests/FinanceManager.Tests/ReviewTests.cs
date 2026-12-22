@@ -50,10 +50,13 @@ public sealed class ReviewTests : IAsyncDisposable
         Assert.Empty(item.AlsoKnownAs);
 
         await Review.ConfirmAsync(item);
+        // Claude is not sure again: the spelling is answered.
+        _names.Names["XY 78"] = new("Kiosk", false, "Zeitung", false);
         var later = await Add("XY 78", -5_00);
         await Run();
 
         Assert.Empty((await Review.GetAsync()).Names);
+        Assert.Empty((await Review.GetSharedAsync()).Names);
         foreach (var id in new[] { a, b, later }) Assert.Equal("Kiosk am Eck", (await Get(id)).ShownName);
     }
 
@@ -154,7 +157,7 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_new_category_opens_the_guesses_again()
+    public async Task A_new_category_leaves_the_guesses_as_they_are()
     {
         _classifier.ByCounterparty["Tierarzt"] = new CategoryAnswer("Gesundheit", Sure: false);
         var id = await Add("Tierarzt", -80_00);
@@ -162,7 +165,7 @@ public sealed class ReviewTests : IAsyncDisposable
 
         await _server.Get<CategoryService>().SaveCategoryAsync(null, "Haustiere", null);
 
-        Assert.Equal((null, CategorySource.None), ((await Get(id)).CategoryId, (await Get(id)).CategorySource));
+        Assert.Equal(("Gesundheit", CategorySource.Guess), ((await Get(id)).Category?.Name, (await Get(id)).CategorySource));
     }
 
     [Theory]
@@ -179,6 +182,20 @@ public sealed class ReviewTests : IAsyncDisposable
 
         Assert.Empty((await Review.GetAsync()).Subscriptions);
         Assert.Equal(answer, Assert.Single(await _server.Get<RecurringPayments>().FindAsync()).Title);
+    }
+
+    [Fact]
+    public async Task Pages_and_menus_share_one_reading_until_something_changes()
+    {
+        _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("Bastelbude", -20_00);
+        await Run();
+
+        var first = await Review.GetSharedAsync();
+        Assert.Same(first, await Review.GetSharedAsync());
+        await Review.AnswerAsync(Assert.Single(first.Categories), null);
+
+        Assert.Equal(0, (await Review.GetSharedAsync()).Count);
     }
 
     [Fact]
