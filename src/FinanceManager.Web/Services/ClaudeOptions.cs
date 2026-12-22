@@ -12,6 +12,9 @@ public sealed class ClaudeOptions
     /// <summary>Sorting bookings into a fixed list needs little thinking.</summary>
     public string Effort { get; set; } = "low";
 
+    /// <summary>The monthly report weighs figures against each other.</summary>
+    public string ReportEffort { get; set; } = "medium";
+
     /// <summary>Bookings per request.</summary>
     public int BatchSize { get; set; } = 40;
 

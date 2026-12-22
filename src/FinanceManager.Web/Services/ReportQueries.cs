@@ -1,0 +1,85 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>Where money went to or came from in the month: one counterparty, all its bookings.</summary>
+public sealed record CounterpartyTotal(string Name, decimal Amount, int Count, string? Category);
+
+public sealed record LargeExpense(string Name, decimal Amount, DateOnly Date, string? Category);
+
+public sealed record PriceChange(string Name, decimal Before, decimal Now);
+
+/// <summary>The figures of a monthly report. Transfers between own accounts are left out; amounts going out are
+/// positive here.</summary>
+public sealed record ReportFacts(
+    DateOnly Month,
+    MonthFigures Current,
+    MonthFigures Previous,
+    IReadOnlyList<MonthFigures> MonthsBefore,
+    IReadOnlyList<CategorySpending> Categories,
+    IReadOnlyList<CounterpartyTotal> TopExpenses,
+    IReadOnlyList<CounterpartyTotal> TopIncome,
+    IReadOnlyList<LargeExpense> LargestExpenses,
+    IReadOnlyList<PriceChange> PriceIncreases,
+    int Bookings)
+{
+    /// <summary>Share of the income left over; null without income.</summary>
+    public decimal? SavingsRate => Current.Income > 0 ? Math.Round(Current.Net / Current.Income, 3) : null;
+}
+
+/// <summary>Works out the figures of a month for its report: the dashboard's figures, and who got and paid the most.</summary>
+public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, DashboardQueries dashboard, RecurringPayments recurring)
+{
+    internal const int TopCount = 8;
+    internal const int LargestCount = 5;
+
+    /// <summary>Months before the reported one, for the trend.</summary>
+    internal const int TrendMonths = 6;
+
+    public async Task<ReportFacts> GetFactsAsync(DateOnly month, CancellationToken ct = default)
+    {
+        month = new DateOnly(month.Year, month.Month, 1);
+        var end = month.AddMonths(1);
+        var d = await dashboard.GetAsync(month, ct);
+        var before = d.Months.Where(m => m.Month < month).TakeLast(TrendMonths).ToList();
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var bookings = await db.Transactions.AsNoTracking()
+            .Where(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end)
+            .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
+            .ToListAsync(ct);
+
+        // IBANs stay on the server: a counterparty known only by its IBAN goes by what it was.
+        static string Name(string? name, string? iban) => CounterpartyKey.For(name, iban) switch
+        {
+            null => "Unbekannt",
+            var key when key.StartsWith("iban:", StringComparison.Ordinal) => "Überweisung ohne Namen",
+            _ => CounterpartyKey.Readable(name!),
+        };
+        List<CounterpartyTotal> Top(bool outgoing) => bookings
+            .Where(b => outgoing ? b.AmountMinor < 0 : b.AmountMinor > 0)
+            .GroupBy(b => CounterpartyKey.For(b.CounterpartyName, b.CounterpartyIban) ?? "")
+            .Select(g =>
+            {
+                var latest = g.OrderByDescending(b => b.BookingDate).First();
+                return new CounterpartyTotal(Name(latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
+                    g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null));
+            })
+            .OrderByDescending(t => t.Amount).ThenBy(t => t.Name).Take(TopCount).ToList();
+
+        var largest = bookings.Where(b => b.AmountMinor < 0).OrderBy(b => b.AmountMinor).ThenBy(b => b.BookingDate).Take(LargestCount)
+            .Select(b => new LargeExpense(Name(b.CounterpartyName, b.CounterpartyIban), -b.AmountMinor / 100m, b.BookingDate, b.Category))
+            .ToList();
+
+        // The last price of the payment came in this month and is higher than before.
+        var prices = (await recurring.FindAsync(ct))
+            .Where(p => p.Increased && p.LastDate >= month && p.LastDate < end)
+            .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? "Überweisung ohne Namen" : p.Label,
+                p.PreviousAmount!.Value, p.LastAmount))
+            .ToList();
+
+        return new ReportFacts(month, d.Current, d.Previous, before, d.Spending, Top(outgoing: true), Top(outgoing: false), largest, prices,
+            bookings.Count);
+    }
+}

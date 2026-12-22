@@ -6,12 +6,13 @@ using Microsoft.Extensions.Options;
 namespace FinanceManager.Web.Banking;
 
 /// <summary>Runs the sync every <see cref="SyncOptions.Interval"/> after the last one, and right away when asked;
-/// sorts new bookings and checks the reminders at start and after every sync.</summary>
+/// sorts new bookings, checks reminders and alerts and writes the monthly report at start and after every sync.</summary>
 public sealed class SyncWorker(
     SyncService sync,
     SyncTrigger trigger,
     ReminderService reminders,
     AlertService alerts,
+    ReportService reports,
     FinanceManager.Web.Services.Categorizer categorizer,
     IDbContextFactory<AppDbContext> dbFactory,
     IOptions<SyncOptions> options,
@@ -31,6 +32,8 @@ public sealed class SyncWorker(
             var syncRequested = await CategorizeAsync(stoppingToken);
             // After sorting: budget alerts need the categories of the new bookings.
             await CheckAlertsAsync(stoppingToken);
+            // Also after sorting: the report sums up by category.
+            await WriteReportAsync(stoppingToken);
             var delay = syncRequested ? TimeSpan.Zero : await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
@@ -100,6 +103,18 @@ public sealed class SyncWorker(
         catch (Exception e) when (e is not OperationCanceledException)
         {
             log.LogError(e, "Checking the alerts failed");
+        }
+    }
+
+    private async Task WriteReportAsync(CancellationToken ct)
+    {
+        try
+        {
+            await reports.CheckAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Writing the monthly report failed");
         }
     }
 

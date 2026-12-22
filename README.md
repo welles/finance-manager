@@ -43,8 +43,10 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       selected dark colours; transfers between own accounts are left out everywhere
 - [ ] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
-      duplicate debits); still open:
-      monthly report, chat with tool use over the data
+      duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes
+      a short look back from the figures (totals, categories against their average and budget, top counterparties,
+      largest expenses, price increases; no IBANs or purposes), pushed with its headline, page /reports with the figures
+      and older months on request; still open: chat with tool use over the data
 
 Privacy: transaction data stays on the server; Claude only gets what a task needs (purpose, amount, counterparty), with
 IBANs shortened. Push messages pass the browser vendor's push service (FCM for Chrome on Android) end-to-end
@@ -72,8 +74,9 @@ dotnet test --solution FinanceManager.slnx
 | `EnableBanking__AspspName` | exact bank name at Enable Banking; default: the German bank whose name contains "C24" |
 | `FinanceManager__Sync__Interval` | default `06:00:00` |
 | `FinanceManager__Sync__InitialDays` | how far back the first sync reaches, default `730` |
-| `Anthropic__ApiKey` | Claude API key for the categorisation; without it only rules sort |
+| `Anthropic__ApiKey` | Claude API key for the categorisation and the monthly report; without it only rules sort and reports have figures only |
 | `Anthropic__Model` | default `claude-opus-5-5` |
+| `Anthropic__ReportEffort` | effort for the monthly report, default `medium` (categorisation: `Anthropic__Effort`, default `low`) |
 
 ## Enable Banking setup
 
