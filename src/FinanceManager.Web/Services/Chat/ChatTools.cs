@@ -172,8 +172,10 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         {
             income = rows.Where(r => r.AmountMinor > 0).Sum(r => r.AmountMinor) / 100m,
             expenses = -rows.Where(r => r.AmountMinor < 0).Sum(r => r.AmountMinor) / 100m,
-            groups = groups.Take(MaxGroups),
+            // Months: the newest ones (the oldest are cut); otherwise the largest.
+            groups = groupBy == "month" ? groups.TakeLast(MaxGroups) : groups.Take(MaxGroups),
             more_groups = groups.Count > MaxGroups ? groups.Count - MaxGroups : (int?)null,
+            more_groups_are = groups.Count > MaxGroups ? (groupBy == "month" ? "the oldest months" : "the smallest groups") : null,
         }, Json);
     }
 
