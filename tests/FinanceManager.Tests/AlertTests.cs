@@ -189,6 +189,36 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_late_booking_of_last_month_can_still_exceed_its_budget()
+    {
+        await Seed();
+        var food = await Budget("Lebensmittel", 100m);
+        _server.Time.SetUtcNow(new DateTimeOffset(2026, 7, 1, 8, 0, 0, TimeSpan.Zero));
+        await Add("REWE", 70_00, "2026-06-10", LongAgo, food);
+        await Add("REWE", 45_00, "2026-06-30", _server.Time.GetUtcNow(), food); // fetched on 1 July
+        await Add("REWE", 2_00, "2026-05-30", _server.Time.GetUtcNow().AddDays(-40), food);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("Budget überschritten: Lebensmittel", "115,00 € von 100,00 € im Juni, 15,00 € darüber."), (n.Title, n.Body));
+    }
+
+    [Fact]
+    public async Task The_same_amount_paid_regularly_is_a_habit_not_a_duplicate()
+    {
+        await Seed();
+        // A day ticket, often and long before.
+        foreach (var d in new[] { "2026-03-02", "2026-03-04", "2026-04-07", "2026-04-09", "2026-05-12" }) await Add("Verkehrsbetriebe", 22_00, d, LongAgo);
+        await Add("Verkehrsbetriebe", 22_00, "2026-06-11", Now);
+        await Add("Verkehrsbetriebe", 22_00, "2026-06-12", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();

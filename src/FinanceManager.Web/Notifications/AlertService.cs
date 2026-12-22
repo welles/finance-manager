@@ -45,6 +45,9 @@ public sealed class AlertService(
 
     internal const int DuplicateWindowDays = 3;
 
+    /// <summary>Paid that amount there this often before the recent days: a habit, not a double debit.</summary>
+    internal const int HabitCount = 3;
+
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
 
     public async Task CheckAsync(CancellationToken ct = default)
@@ -75,8 +78,8 @@ public sealed class AlertService(
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
             await UnusualAsync(debits, fresh, older, ct);
         }
-        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(debits, fresh, ct);
-        if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, ct);
+        if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(debits, fresh, recentFrom, ct);
+        if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
         if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, recentFrom, ct);
     }
 
@@ -119,13 +122,17 @@ public sealed class AlertService(
         }
     }
 
-    private async Task DuplicatesAsync(List<Debit> debits, List<Debit> fresh, CancellationToken ct)
+    private async Task DuplicatesAsync(List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
     {
+        var chainFrom = recentFrom.AddDays(-DuplicateWindowDays);
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
-            // All debits of that amount to that counterparty from that account chained within the window (day 1, 3
-            // and 6 are one group): one alert per group, keyed by its first booking, with the real count.
-            var candidates = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
+            var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
+            // A habit (the same day ticket again and again) is no double debit: that amount was paid there often before.
+            if (all.Count(o => o.BookingDate < chainFrom) >= HabitCount) continue;
+            // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group), recent ones
+            // only: one alert per group, keyed by its first booking, with the real count.
+            var candidates = all.Where(o => o.BookingDate >= chainFrom).ToList();
             var same = new List<Debit> { d };
             for (var grown = true; grown;)
             {
@@ -143,10 +150,14 @@ public sealed class AlertService(
         }
     }
 
-    private async Task BudgetsAsync(AppDbContext db, DateOnly today, CancellationToken ct)
+    /// <summary>The current month, and the month before while new bookings still land in it (fetched on the 1st,
+    /// booked on the 30th): for a past month only the exceeded budget, "still 20 € left" is no news any more.</summary>
+    private async Task BudgetsAsync(AppDbContext db, DateOnly today, List<Debit> fresh, CancellationToken ct)
     {
-        var month = new DateOnly(today.Year, today.Month, 1);
+        var current = new DateOnly(today.Year, today.Month, 1);
+        var months = fresh.Select(d => new DateOnly(d.BookingDate.Year, d.BookingDate.Month, 1)).Append(current).Distinct();
         var budgets = await db.Categories.AsNoTracking().Where(c => c.BudgetMinor > 0).ToListAsync(ct);
+        foreach (var month in months)
         foreach (var category in budgets)
         {
             var spent = -await db.Transactions
@@ -158,7 +169,7 @@ public sealed class AlertService(
             if (share >= 100)
                 await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:100", $"Budget überschritten: {category.Name}",
                     $"{Money(spent)} von {Money(budget)} im {monthName}, {Money(spent - budget)} darüber.", "/", ct);
-            else if (share >= 80 && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
+            else if (share >= 80 && month == current && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
                 await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:80", $"Budget fast ausgeschöpft: {category.Name}",
                     $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
         }
