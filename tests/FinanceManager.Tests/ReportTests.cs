@@ -246,6 +246,31 @@ public sealed class ReportTests : IAsyncDisposable
         // Not before the month of the first booking.
         Assert.Equal(5, (await _server.Get<ReportQueries>().GetFactsAsync(new DateOnly(2025, 7, 1))).MonthsBefore.Count);
     }
+
+    [Fact]
+    public async Task A_name_that_is_an_iban_is_not_sent_to_claude()
+    {
+        await Seed(lastSync: Now);
+        await Add("DE89 3704 0044 0532 0130 00", -80_00, "2026-06-10", null);
+
+        var facts = await _server.Get<ReportQueries>().GetFactsAsync(June);
+
+        Assert.Equal(("Überweisung ohne Namen", false), (facts.TopExpenses[0].Name, facts.TopExpenses[0].Searchable));
+        Assert.DoesNotContain("DE89", ClaudeReportWriter.Prompt(facts));
+    }
+
+    [Fact]
+    public async Task A_connection_that_expired_after_the_due_sync_still_gets_its_report()
+    {
+        await Seed(lastSync: Now);
+        await Add("REWE", -50_00, "2026-06-10", "Lebensmittel");
+        await using (var db = _server.Db())
+            await db.Connections.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ConnectionStatus.Expired));
+
+        await Reports.CheckAsync();
+
+        Assert.Single(await _server.Db().Reports.ToListAsync());
+    }
     [Fact]
     public async Task With_the_push_switched_off_the_report_is_written_without_one()
     {
@@ -307,6 +332,9 @@ public sealed class ReportTests : IAsyncDisposable
         Assert.Equal(ClaudeReportWriter.HeadlineLength, text.Headline.Length);
         Assert.Equal(["Eins.", "Zwei."], text.Paragraphs);
         Assert.Throws<InvalidOperationException>(() => ClaudeReportWriter.Parse("""{"headline":"","paragraphs":["x"]}"""));
+        // Not inside an emoji: the cut falls before it.
+        var emoji = ClaudeReportWriter.Parse($$"""{"headline":"{{new string('a', 158)}}😀{{new string('b', 50)}}","paragraphs":["x"]}""");
+        Assert.Equal(new string('a', 158) + "…", emoji.Headline);
     }
 
     private static BankConnection Connection(DateTimeOffset? lastSync) => new()

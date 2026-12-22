@@ -38,6 +38,13 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
     /// <summary>Months before the reported one, for the trend.</summary>
     internal const int TrendMonths = 6;
 
+    private const string Unknown = "Unbekannt";
+    private const string WithoutName = "Überweisung ohne Namen";
+
+    /// <summary>A name that is itself an IBAN (some banks put it there) is no name.</summary>
+    private static string NoIban(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(TransferDetector.Normalize(name), "^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9]{11,30}$") ? WithoutName : name;
+
     public async Task<ReportFacts> GetFactsAsync(DateOnly month, CancellationToken ct = default)
     {
         month = new DateOnly(month.Year, month.Month, 1);
@@ -64,12 +71,12 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .Select(t => new { t.AmountMinor, t.BookingDate, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
             .ToListAsync(ct);
 
-        // IBANs stay on the server: a counterparty known only by its IBAN goes by what it was.
+        // IBANs stay on the server: a counterparty known only by its IBAN (or named by one) goes by what it was.
         static string Name(string? name, string? iban) => CounterpartyKey.For(name, iban) switch
         {
-            null => "Unbekannt",
-            var key when key.StartsWith("iban:", StringComparison.Ordinal) => "Überweisung ohne Namen",
-            _ => CounterpartyKey.Readable(name!),
+            null => Unknown,
+            var key when key.StartsWith("iban:", StringComparison.Ordinal) => WithoutName,
+            _ => NoIban(name!) is WithoutName ? WithoutName : CounterpartyKey.Readable(name!),
         };
         List<CounterpartyTotal> Top(bool outgoing) => bookings
             .Where(b => outgoing ? b.AmountMinor < 0 : b.AmountMinor > 0)
@@ -79,7 +86,7 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
                 var latest = g.OrderByDescending(b => b.BookingDate).First();
                 return new CounterpartyTotal(Name(latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
                     g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null),
-                    Searchable: g.Key.Length > 0 && !g.Key.StartsWith("iban:", StringComparison.Ordinal));
+                    Searchable: Name(latest.CounterpartyName, latest.CounterpartyIban) is not (Unknown or WithoutName));
             })
             .OrderByDescending(t => t.Amount).ThenBy(t => t.Name).Take(TopCount).ToList();
 
@@ -91,7 +98,7 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         // where the new price started in this month: the next payments at that price are no news.
         var prices = (await recurring.FindAsync(ct, asOf: end.AddDays(-1)))
             .Where(p => p.Increased && p.PriceSince >= month && p.PriceSince < end)
-            .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? "Überweisung ohne Namen" : p.Label,
+            .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? WithoutName : NoIban(p.Label),
                 p.PreviousAmount!.Value, p.LastAmount))
             .ToList();
 
