@@ -201,6 +201,65 @@ public sealed class CounterpartyTests : IAsyncDisposable
         Assert.Equal("Supermarkt", await Shown(b));
     }
 
+    [Fact]
+    public async Task A_corrected_spelling_is_no_former_name()
+    {
+        _model.Names["LIDL"] = new("Lidl", false, "", true);
+        var a = await Add("LIDL", -3_00);
+        await Run();
+        await Names.SaveAsync(a, "Lidl Hauptstraße", null);
+        _model.Names["LIDL SAGT DANKE"] = new("Lidl", false, "", true);
+        var b = await Add("LIDL SAGT DANKE", -4_00);
+
+        await Run();
+
+        Assert.Equal(("Lidl Hauptstraße", "Lidl"), (await Shown(a), await Shown(b)));
+    }
+
+    [Fact]
+    public async Task A_name_taken_back_leaves_no_trace()
+    {
+        await Add("REWE", -3_00);
+        await Run();
+        var id = await Id("Rewe");
+        await Names.RenameCounterpartyAsync(id, "Supermarkt", false);
+        await Names.RenameCounterpartyAsync(id, "Rewe", false);
+        _model.Names["SUPERMARKT 5"] = new("Supermarkt", false, "", true);
+        var b = await Add("SUPERMARKT 5", -4_00);
+
+        await Run();
+
+        Assert.Equal("Supermarkt", await Shown(b));
+        await using var db = _server.Db();
+        Assert.Empty(await db.FormerNames.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_former_name_given_to_somebody_else_is_theirs()
+    {
+        await Add("REWE", -3_00);
+        await Add("EDEKA MUELLER", -4_00);
+        await Run();
+        await Names.RenameCounterpartyAsync(await Id("Rewe"), "Supermarkt", false);
+
+        await Names.RenameCounterpartyAsync(await Id("Edeka"), "Rewe", false);
+
+        await using var db = _server.Db();
+        Assert.Equal("edeka", (await db.FormerNames.Where(f => f.Counterparty.Name == "Rewe").SingleAsync()).Name);
+        Assert.Empty(await db.FormerNames.Where(f => f.Name == "rewe").ToListAsync());
+    }
+
+    [Fact]
+    public async Task Names_without_bookings_to_show_are_known_to_the_dialog()
+    {
+        await Add("REWE", -3_00, "2026-01-01");
+        await Add("EDEKA MUELLER", -4_00);
+        await Run();
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 6, 1));
+
+        Assert.Equal(["Rewe"], await Queries.OtherNamesAsync(await Id("Edeka")));
+    }
+
     private Task Run() => _server.Get<Namer>().RunAsync();
 
     private async Task<string> Page(string path) => WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync(path));

@@ -100,6 +100,13 @@ public sealed class CounterpartyQueries(IDbContextFactory<AppDbContext> dbFactor
         return new CounterpartyList(items, await query.CountAsync(t => t.CounterpartyId == null, ct));
     }
 
+    /// <summary>The names of all others, also of those without bookings to show: names a new one would join.</summary>
+    public async Task<IReadOnlyList<string>> OtherNamesAsync(int id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.Counterparties.AsNoTracking().Where(c => c.Id != id).Select(c => c.Name).ToListAsync(ct);
+    }
+
     /// <summary>Null when there is none (any more), or none with bookings to show.</summary>
     public async Task<CounterpartyDetail?> GetAsync(int id, CancellationToken ct = default)
     {
