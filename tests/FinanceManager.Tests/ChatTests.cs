@@ -97,6 +97,36 @@ public sealed class ChatTests : IAsyncDisposable
         Assert.Contains("Miete Juni an [IBAN] danke", search);
     }
 
+
+    [Theory]
+    [InlineData("Miete an DE89370400440532013000", "Miete an [IBAN]")]
+    [InlineData("ZahlungDE89370400440532013000 danke", "Zahlung[IBAN] danke")]
+    [InlineData("IBANDE89370400440532013000", "IBAN[IBAN]")]
+    [InlineData("DE89-3704-0044-0532-0130-00 Juni", "[IBAN] Juni")]
+    [InlineData("DE89 3704 0044 0532 0130 00", "[IBAN]")]
+    [InlineData("an DE89 3704 0044\n0532 0130 00 danke", "an [IBAN] danke")]
+    [InlineData("Rechnung RE2024 DE02120300000000202051", "Rechnung RE2024 [IBAN]")]
+    [InlineData("Max Mustermann DE02 1203 0000 0000 2020 51", "Max Mustermann [IBAN]")]
+    // Check digits wrong: an order number, not an IBAN.
+    [InlineData("Bestellung DE12345678901234567890", "Bestellung DE12345678901234567890")]
+    public void Ibans_in_text_are_masked_wherever_they_stand(string text, string masked) =>
+        Assert.Equal(masked, IbanMask.Mask(text));
+
+    [Fact]
+    public async Task A_name_with_an_iban_in_it_and_out_of_range_amounts_are_handled()
+    {
+        await Seed();
+        await Add("Max Mustermann DE89370400440532013000", -10_00, "2026-06-01", null);
+
+        var search = await Tools.RunAsync("search_transactions", Input(new { }), default);
+        var summary = await Tools.RunAsync("summarize", Input(new { from = "2026-06-01", to = "2026-06-30", group_by = "counterparty" }), default);
+
+        Assert.Contains("Max Mustermann [IBAN]", search);
+        Assert.DoesNotContain("DE89", search + summary);
+        // Beyond what a number holds: an error for Claude, not a failed question.
+        await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { min_amount = 1e20 }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { max_amount = 1e40 }), default));
+    }
     [Fact]
     public async Task Summaries_leave_transfers_out_and_group_as_asked()
     {

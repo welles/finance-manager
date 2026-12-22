@@ -41,9 +41,8 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
     private const string Unknown = "Unbekannt";
     private const string WithoutName = "Überweisung ohne Namen";
 
-    /// <summary>A name that is itself an IBAN (some banks put it there) is no name.</summary>
-    private static string NoIban(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(TransferDetector.Normalize(name), "^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9]{11,30}$") ? WithoutName : name;
+    /// <summary>A name that is itself an IBAN (some banks put it there) is no name; an IBAN inside one is masked.</summary>
+    private static string NoIban(string name) => IbanMask.IsOnlyIban(name) ? WithoutName : IbanMask.Mask(name);
 
     public async Task<ReportFacts> GetFactsAsync(DateOnly month, CancellationToken ct = default)
     {
@@ -76,7 +75,7 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
         {
             null => Unknown,
             var key when key.StartsWith("iban:", StringComparison.Ordinal) => WithoutName,
-            _ => NoIban(name!) is WithoutName ? WithoutName : CounterpartyKey.Readable(name!),
+            _ => NoIban(name!) is WithoutName ? WithoutName : CounterpartyKey.Readable(NoIban(name!)),
         };
         List<CounterpartyTotal> Top(bool outgoing) => bookings
             .Where(b => outgoing ? b.AmountMinor < 0 : b.AmountMinor > 0)
@@ -86,7 +85,8 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
                 var latest = g.OrderByDescending(b => b.BookingDate).First();
                 return new CounterpartyTotal(Name(latest.CounterpartyName, latest.CounterpartyIban), Math.Abs(g.Sum(b => b.AmountMinor)) / 100m,
                     g.Count(), g.Select(b => b.Category).FirstOrDefault(c => c is not null),
-                    Searchable: Name(latest.CounterpartyName, latest.CounterpartyIban) is not (Unknown or WithoutName));
+                    Searchable: Name(latest.CounterpartyName, latest.CounterpartyIban) is var shown && shown is not (Unknown or WithoutName)
+                        && !shown.Contains(IbanMask.Placeholder, StringComparison.Ordinal));
             })
             .OrderByDescending(t => t.Amount).ThenBy(t => t.Name).Take(TopCount).ToList();
 

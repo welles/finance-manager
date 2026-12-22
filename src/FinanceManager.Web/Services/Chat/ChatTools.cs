@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using FinanceManager.Web.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,7 +11,7 @@ public sealed record ChatToolDefinition(string Name, string Description, IReadOn
 
 /// <summary>The tools of the chat: they only read. Transfers between own accounts are marked, IBANs never leave the
 /// server (counterparties known only by one go by "Überweisung ohne Namen", IBANs in purposes are masked).</summary>
-public sealed partial class ChatTools(IDbContextFactory<AppDbContext> dbFactory, RecurringPayments recurring, TimeProvider time)
+public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, RecurringPayments recurring, TimeProvider time)
 {
     internal const int DefaultLimit = 30;
     internal const int MaxLimit = 100;
@@ -251,30 +250,28 @@ public sealed partial class ChatTools(IDbContextFactory<AppDbContext> dbFactory,
         _ => NoIban(name!),
     };
 
-    private static string NoIban(string name) => IbanShaped().IsMatch(TransferDetector.Normalize(name)) ? WithoutName : name;
+    /// <summary>A name that is an IBAN is no name; an IBAN inside a name is masked.</summary>
+    private static string NoIban(string name) => IbanMask.IsOnlyIban(name) ? WithoutName : IbanMask.Mask(name);
 
     /// <summary>Shortened, with IBANs in it masked.</summary>
     internal static string? Purpose(string? purpose)
     {
         if (string.IsNullOrWhiteSpace(purpose)) return null;
-        var masked = IbanInText().Replace(purpose, "[IBAN]");
+        var masked = IbanMask.Mask(purpose);
         return masked.Length > PurposeLength ? masked[..PurposeLength] + "…" : masked;
     }
-
-    [GeneratedRegex("^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9]{11,30}$")]
-    private static partial Regex IbanShaped();
-
-    /// <summary>An IBAN in running text, with or without the usual spaces every four characters.</summary>
-    [GeneratedRegex(@"\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b", RegexOptions.IgnoreCase)]
-    private static partial Regex IbanInText();
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static string? String(JsonElement input, string name) =>
         input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    private static decimal? Number(JsonElement input, string name) =>
-        input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : null;
+    /// <summary>Amounts in euros, up to a billion (beyond that a number only overflows).</summary>
+    private static decimal? Number(JsonElement input, string name)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number) return null;
+        return v.TryGetDecimal(out var d) && Math.Abs(d) <= 1_000_000_000m ? d : throw new ArgumentException($"{name} must be an amount up to 1000000000.");
+    }
 
     private static int? Int(JsonElement input, string name) =>
         input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
