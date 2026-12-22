@@ -45,6 +45,12 @@ public sealed class AlertService(
 
     internal const int DuplicateWindowDays = 3;
 
+    /// <summary>A growing group is reported again up to this count.</summary>
+    internal const int MaxReportedCount = 3;
+
+    /// <summary>How far back new bookings of an account that had bookings before are checked (a sync catching up).</summary>
+    internal const int CatchUpDays = 90;
+
     /// <summary>That amount came there this often within a few days before (pairs, not reported): a habit (day
     /// tickets), not a double debit. A monthly payment that comes twice is never a habit.</summary>
     internal const int HabitPairs = 2;
@@ -71,7 +77,15 @@ public sealed class AlertService(
             .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= historyFrom)
             .Select(t => new Debit(t.Id, t.AccountId, -t.AmountMinor, t.BookingDate, t.ImportedAt, t.CounterpartyName, t.CounterpartyIban, t.CategoryId))
             .ToListAsync(ct);
-        var fresh = debits.Where(d => d.BookingDate >= recentFrom && d.ImportedAt >= newSince).ToList();
+        // New: fetched in the last days and booked in the last two weeks. For an account that had bookings before (not
+        // its first sync), also older ones fetched now: a sync that failed for weeks (consent expired, bank limits)
+        // catches up, and what came in meanwhile is checked too.
+        var settled = (await db.Transactions.AsNoTracking().GroupBy(t => t.AccountId)
+                .Select(g => new { Account = g.Key, First = g.Min(t => t.ImportedAt) }).ToListAsync(ct))
+            .Where(a => a.First < newSince).Select(a => a.Account).ToHashSet();
+        var catchUpFrom = today.AddDays(-CatchUpDays);
+        var fresh = debits.Where(d => d.ImportedAt >= newSince
+            && (d.BookingDate >= recentFrom || (settled.Contains(d.AccountId) && d.BookingDate >= catchUpFrom))).ToList();
         // Counterparties that are own accounts: a transfer whose other side is not fetched yet is not linked yet, but
         // is no payment to anybody.
         var transferPartners = (await db.Transactions.AsNoTracking().Where(t => t.TransferAccountId != null && t.AmountMinor < 0)
@@ -90,7 +104,7 @@ public sealed class AlertService(
         }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
-        if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, recentFrom, ct);
+        if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, fresh.Min(d => d.BookingDate), ct);
     }
 
     private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban,
@@ -100,14 +114,13 @@ public sealed class AlertService(
         /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
         public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : Readable(Name!)) : "Unbekannt";
 
-        /// <summary>The name up to its first digit ("REWE SAGT DANKE 4711" becomes "REWE SAGT DANKE"): what all bookings
-        /// under the key have in common, so the link finds them all.</summary>
+        /// <summary>The name without the trailing words with digits ("REWE SAGT DANKE 4711" becomes "REWE SAGT DANKE",
+        /// "Check24 Vergleichsportal" stays): what bookings under the key have in common, so the link finds them all.</summary>
         private static string Readable(string name)
         {
-            var trimmed = name.Trim();
-            var digit = trimmed.IndexOfAny("0123456789".ToCharArray());
-            var cut = (digit > 0 ? trimmed[..digit] : trimmed).TrimEnd(' ', '-', '/', '.', ',', '*', '#', ':');
-            return cut.Length >= 2 ? cut : trimmed;
+            var words = name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+            while (words.Count > 1 && words[^1].Any(char.IsAsciiDigit)) words.RemoveAt(words.Count - 1);
+            return string.Join(' ', words);
         }
     }
 
@@ -171,7 +184,8 @@ public sealed class AlertService(
             var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
             var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
             // The count in the key: a group that grows by another debit is reported again, with the new count.
-            await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}:{same.Count}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
+            // Reported again while it grows to three; beyond that a new habit is forming, not news every day.
+            await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}:{Math.Min(same.Count, MaxReportedCount)}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
                 $"{same.Count} × {Money(d.Minor)} an {d.Label} {when}. Bitte prüfen.", Search(d.Label), ct);
         }
     }

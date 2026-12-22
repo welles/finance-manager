@@ -49,7 +49,7 @@ public sealed class AlertTests : IAsyncDisposable
         // Booked weeks ago but fetched now (the first sync of two years): no news.
         await Add("Autohaus", 5000_00, "2026-04-01", Now);
         // Booked recently but fetched long ago (not new any more).
-        await Add("Juwelier", 900_00, "2026-06-10", Now.AddDays(-4));
+        await Add("Juwelier", 900_00, "2026-06-10", Now.AddDays(-4), account: _other);
 
         await Alerts.CheckAsync();
 
@@ -462,6 +462,46 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         Assert.Equal($"unusual:{deposit}", Assert.Single(await Notifications(), n => n.Title == "Große Ausgabe").Key);
+    }
+
+    [Fact]
+    public async Task After_weeks_without_sync_the_bookings_fetched_now_are_checked_too()
+    {
+        await Seed();
+        foreach (var (d, a) in new[] { ("2026-03-02", 28_00L), ("2026-04-02", 31_00L), ("2026-05-02", 30_00L) }) await Add("REWE", a, d, LongAgo);
+        // Booked three weeks ago, fetched only now after an expired consent.
+        var big = await Add("REWE", 95_00, "2026-05-25", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal($"unusual:{big}", Assert.Single(await Notifications()).Key);
+    }
+
+    [Fact]
+    public async Task A_new_daily_habit_is_reported_at_most_twice()
+    {
+        await Seed();
+        var day = new DateTimeOffset(2026, 6, 22, 20, 0, 0, TimeSpan.Zero); // Monday
+        for (var i = 0; i < 15; i++, day = day.AddDays(day.DayOfWeek == DayOfWeek.Friday ? 3 : 1))
+        {
+            _server.Time.SetUtcNow(day);
+            await Add("Verkehrsbetriebe", 22_00, DateOnly.FromDateTime(day.UtcDateTime).ToString("yyyy-MM-dd"), day);
+            await Alerts.CheckAsync();
+        }
+
+        Assert.Equal(["Mehrfache Abbuchung?", "Doppelte Abbuchung?"], (await Notifications()).Select(n => n.Title));
+    }
+
+    [Fact]
+    public async Task Names_with_digits_inside_keep_them()
+    {
+        await Seed();
+        await Add("Check24 Vergleichsportal", 49_99, "2026-06-11", Now);
+        await Add("Check24 Vergleichsportal", 49_99, "2026-06-12", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Contains("an Check24 Vergleichsportal am", Assert.Single(await Notifications()).Body);
     }
 
     [Fact]
