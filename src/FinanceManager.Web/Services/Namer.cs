@@ -149,18 +149,27 @@ public sealed class Namer(
         // Corrected while Claude was asked: its answer must not even leave a counterparty behind.
         if (!await Open(db).AnyAsync(t => t.Id == id, ct)) return;
         var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
-        // Behind a payment service every booking may be another merchant: its spelling says nothing. Also when it was
-        // taken for a merchant before, unless the user said so.
-        var learnt = alias?.CounterpartyId is { } learntId
-            ? await db.Counterparties.Where(c => c.Id == learntId).Select(c => c.Name).SingleOrDefaultAsync(ct) : null;
-        // A guess is not learnt here either: it names this booking only.
-        var viaService = key is not null && answer is { ViaService: true, Sure: true } && IsOther(answer.Name, key)
-            && !string.Equals(answer.Name, learnt, StringComparison.OrdinalIgnoreCase);
-        if (viaService && alias is not { ByUser: true })
+        // Behind a payment service or a general text ("Kartenzahlung") every booking may be another merchant: such a
+        // spelling is tied to none. Told by Claude, or by a sure answer that contradicts what was learnt; not by a
+        // guess, and never against the user.
+        if (key is not null && answer.Sure && alias is not { ByUser: true })
         {
-            if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key! });
-            alias.CounterpartyId = null;
-            await db.SaveChangesAsync(ct);
+            var learnt = alias?.CounterpartyId is { } learntId
+                ? await db.Counterparties.Where(c => c.Id == learntId).Select(c => c.Name).SingleOrDefaultAsync(ct) : null;
+            var contradicts = learnt is not null && CounterpartyKey.For(learnt, null) is { } learntKey && IsOther(answer.Name, learntKey);
+            if (IsOther(answer.Name, key) && (contradicts || (answer.ViaService && learnt is null)))
+            {
+                if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
+                alias.CounterpartyId = null;
+                await db.SaveChangesAsync(ct);
+            }
+            else if (contradicts)
+            {
+                // The bank's text itself says so ("REWE" is Rewe): what was learnt before was wrong, learnt anew below.
+                db.CounterpartyAliases.Remove(alias!);
+                alias = null;
+                await db.SaveChangesAsync(ct);
+            }
         }
         var counterparty = alias?.CounterpartyId;
         if (counterparty is null && NameService.Cut(answer.Name, NameService.MaxName) is { } name)
@@ -196,13 +205,21 @@ public sealed class Namer(
         var open = payments.Where(p => !asked.ContainsKey(p)).ToList();
         if (model.IsConfigured && open.Count > 0) await AskSubscriptionsAsync(db, payments, open, ct);
         var changed = 0;
-        db.ChangeTracker.Clear(); // renamed by the user meanwhile
-        foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
+        await names.WriteLock.WaitAsync(ct);
+        try
         {
-            name.AmountMinor = payment.LastMinor;
-            if (name.Name.Length > 0) changed += await NameService.SetPurposeAsync(db, payment, name.Name, ct);
+            db.ChangeTracker.Clear(); // renamed by the user meanwhile
+            foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
+            {
+                name.AmountMinor = payment.LastMinor;
+                if (name.Name.Length > 0) changed += await NameService.SetPurposeAsync(db, payment, name.Name, ct);
+            }
+            await db.SaveChangesAsync(ct);
         }
-        await db.SaveChangesAsync(ct);
+        finally
+        {
+            names.WriteLock.Release();
+        }
         return changed;
     }
 
