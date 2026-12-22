@@ -119,7 +119,13 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
                 await JoinAsync(db, counterparty, other, ct);
                 counterparty = other;
             }
-            else if (counterparty.Name != title) await KeepAsync(db, counterparty, counterparty.Id, ct);
+            else if (counterparty.Name.ToLowerInvariant() != lower)
+            {
+                // Back to a former name: the one in between was a mistake, which leaves no trace.
+                var back = await db.FormerNames.AnyAsync(f => f.CounterpartyId == id && f.Name == lower, ct);
+                if (!back) await KeepAsync(db, counterparty, counterparty.Id, ct);
+                await db.FormerNames.Where(f => f.Name == lower).ExecuteDeleteAsync(ct);
+            }
             (counterparty.Name, counterparty.IsPerson) = (title, isPerson);
             await db.SaveChangesAsync(ct);
             return counterparty.Id;
@@ -191,24 +197,26 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>The spellings of <paramref name="from"/> are the user's now, for <paramref name="intoId"/>, and so is its
-    /// present name: Claude may answer it again.</summary>
+    /// <summary>The spellings of <paramref name="from"/> are the user's now, for <paramref name="intoId"/>, and its present
+    /// name leads there: Claude may answer it again.</summary>
     private static async Task KeepAsync(AppDbContext db, Counterparty from, int intoId, CancellationToken ct)
     {
         await db.CounterpartyAliases.Where(a => a.CounterpartyId == from.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.CounterpartyId, intoId).SetProperty(a => a.ByUser, true), ct);
-        if (CounterpartyKey.For(from.Name, null) is not { } key || !CounterpartyKey.SuggestRule(key) || await db.CounterpartyAliases.AnyAsync(a => a.Key == key, ct)) return;
-        db.CounterpartyAliases.Add(new CounterpartyAlias { Key = key, CounterpartyId = intoId, ByUser = true });
+        await db.FormerNames.Where(f => f.CounterpartyId == from.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.CounterpartyId, intoId), ct);
+        var name = from.Name.ToLowerInvariant();
+        await db.FormerNames.Where(f => f.Name == name).ExecuteDeleteAsync(ct);
+        db.FormerNames.Add(new FormerName { Name = name, CounterpartyId = intoId });
         await db.SaveChangesAsync(ct);
     }
 
     /// <summary>The counterparty the user renamed or joined, if <paramref name="name"/> is its former name; null if not.</summary>
     internal static async Task<Counterparty?> FormerAsync(AppDbContext db, string? name, CancellationToken ct)
     {
-        if (name is null || CounterpartyKey.For(name, null) is not { } key) return null;
+        if (name is null) return null;
         var lower = name.ToLowerInvariant();
         if (await db.Counterparties.AnyAsync(c => AppDbContext.Lower(c.Name) == lower, ct)) return null;
-        return await db.CounterpartyAliases.AsNoTracking().Where(a => a.Key == key && a.ByUser).Select(a => a.Counterparty).SingleOrDefaultAsync(ct);
+        return await db.FormerNames.AsNoTracking().Where(f => f.Name == lower).Select(f => f.Counterparty).SingleOrDefaultAsync(ct);
     }
 
     /// <summary>Removes counterparties nothing goes by any more; call with <see cref="WriteLock"/>.</summary>
@@ -231,6 +239,8 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         var lower = name.ToLowerInvariant();
         var counterparty = await db.Counterparties.FirstOrDefaultAsync(c => AppDbContext.Lower(c.Name) == lower, ct);
         if (counterparty is not null) return counterparty;
+        // In use again, for somebody of its own.
+        await db.FormerNames.Where(f => f.Name == lower).ExecuteDeleteAsync(ct);
         counterparty = new Counterparty { Name = name, IsPerson = isPerson, CreatedAt = time.GetUtcNow() };
         db.Counterparties.Add(counterparty);
         await db.SaveChangesAsync(ct);

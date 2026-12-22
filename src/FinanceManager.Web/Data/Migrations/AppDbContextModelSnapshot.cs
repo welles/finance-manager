@@ -264,6 +264,29 @@ namespace FinanceManager.Web.Data.Migrations
                     b.ToTable("counterparty_aliases", (string)null);
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.FormerName", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CounterpartyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CounterpartyId");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("former_names", (string)null);
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.MonthlyReport", b =>
                 {
                     b.Property<int>("Id")
@@ -542,6 +565,17 @@ namespace FinanceManager.Web.Data.Migrations
                         .WithMany()
                         .HasForeignKey("CounterpartyId")
                         .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Counterparty");
+                });
+
+            modelBuilder.Entity("FinanceManager.Web.Data.FormerName", b =>
+                {
+                    b.HasOne("FinanceManager.Web.Data.Counterparty", "Counterparty")
+                        .WithMany()
+                        .HasForeignKey("CounterpartyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Counterparty");
                 });

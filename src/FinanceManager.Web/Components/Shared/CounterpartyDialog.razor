@@ -8,7 +8,7 @@
                           Immediate="true" AutoFocus="true" HelperText="Gilt für alle Buchungen, auch künftige." />
             @if (Other is { } other)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">„@other.Name“ gibt es schon: Beide werden zusammengelegt.</MudAlert>
+                <MudAlert Severity="Severity.Info" Dense="true">„@other“ gibt es schon: Beide werden zusammengelegt.</MudAlert>
             }
             <MudCheckBox T="bool" @bind-Value="_isPerson" Dense="true" Color="Color.Primary" Label="Privatperson" />
         </MudStack>
@@ -23,12 +23,12 @@
 @code {
     [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
     [Parameter, EditorRequired] public CounterpartyFigures Counterparty { get; set; } = null!;
-    [Parameter] public IReadOnlyList<CounterpartyFigures> Others { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<string> OtherNames { get; set; } = [];
 
     private string? _name;
     private bool _isPerson;
 
-    private CounterpartyFigures? Other => Others.FirstOrDefault(o => string.Equals(o.Name, _name?.Trim(), StringComparison.OrdinalIgnoreCase));
+    private string? Other => OtherNames.FirstOrDefault(o => string.Equals(o, _name?.Trim(), StringComparison.OrdinalIgnoreCase));
 
     protected override void OnInitialized() => (_name, _isPerson) = (Counterparty.Name, Counterparty.IsPerson);
 }

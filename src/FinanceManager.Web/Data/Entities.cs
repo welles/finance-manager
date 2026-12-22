@@ -201,6 +201,19 @@ public sealed class CounterpartyAlias
     public bool ByUser { get; set; }
 }
 
+/// <summary>What a counterparty was called before the user renamed it or joined it with another: should Claude answer that
+/// name again, this one is meant. Says nothing about the bank's spellings (see <see cref="CounterpartyAlias"/>).</summary>
+public sealed class FormerName
+{
+    public int Id { get; set; }
+
+    /// <summary>In lower case.</summary>
+    public required string Name { get; set; }
+
+    public int CounterpartyId { get; set; }
+    public Counterparty Counterparty { get; set; } = null!;
+}
+
 /// <summary>What a recurring payment is for ("Claude-Abo"). The payments themselves are found anew each time (see
 /// <see cref="Services.RecurringPayments"/>); this belongs to the one with the same counterparty and the closest amount.</summary>
 public sealed class SubscriptionName

@@ -190,7 +190,7 @@ else
         if (_detail is not { } d) return;
         var id = Id;
         var dialog = await Dialogs.ShowAsync<CounterpartyDialog>("Umbenennen",
-            new DialogParameters<CounterpartyDialog> { { x => x.Counterparty, d.Figures }, { x => x.Others, await Others() } }, Options);
+            new DialogParameters<CounterpartyDialog> { { x => x.Counterparty, d.Figures }, { x => x.OtherNames, await Queries.OtherNamesAsync(id) } }, Options);
         if (await dialog.Result is not { Canceled: false, Data: (string name, bool isPerson) }) return;
         await Run(async () => await Names.RenameCounterpartyAsync(id, name, isPerson), "Gespeichert");
     }
