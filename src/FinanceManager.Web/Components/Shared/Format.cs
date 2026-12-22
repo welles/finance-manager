@@ -30,6 +30,15 @@ internal static class Format
         _ => MudBlazor.Icons.Material.Outlined.AccountBalance,
     };
 
+    public static string Interval(Services.Interval interval) => interval switch
+    {
+        Services.Interval.FourWeekly => "alle vier Wochen",
+        Services.Interval.Monthly => "monatlich",
+        Services.Interval.Quarterly => "vierteljährlich",
+        Services.Interval.HalfYearly => "halbjährlich",
+        _ => "jährlich",
+    };
+
     public static string Iban(string? iban) =>
         string.IsNullOrEmpty(iban) ? "" : string.Join(' ', iban.Chunk(4).Select(c => new string(c)));
 }

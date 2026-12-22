@@ -1,0 +1,139 @@
+@page "/counterparties"
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Services
+@inject CounterpartyQueries Queries
+@inject CategoryService Categories
+@inject AccountService Accounts
+@inject SyncService Sync
+@implements IDisposable
+
+<PageTitle>Empfänger & Sender · Finanzen</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Empfänger & Sender</MudText>
+
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+    <MudTextField T="string" Value="_search" ValueChanged="s => { _search = s; _shown = PageSize; }" DebounceInterval="200" Immediate="true" Placeholder="Name suchen"
+                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  Clearable="true" Class="flex-grow-1" Style="min-width: 220px" />
+    <MudSelect T="CounterpartyPeriod" Value="_period" ValueChanged="Choose" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true"
+               Style="min-width: 150px; max-width: 200px" aria-label="Zeitraum">
+        <MudSelectItem Value="CounterpartyPeriod.All">Gesamt</MudSelectItem>
+        <MudSelectItem Value="CounterpartyPeriod.TwelveMonths">12 Monate</MudSelectItem>
+        <MudSelectItem Value="CounterpartyPeriod.ThisYear">Dieses Jahr</MudSelectItem>
+        <MudSelectItem Value="CounterpartyPeriod.ThisMonth">Dieser Monat</MudSelectItem>
+    </MudSelect>
+    <MudSelect T="CounterpartyOrder" @bind-Value="_order" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true"
+               Style="min-width: 150px; max-width: 200px" aria-label="Sortierung">
+        <MudSelectItem Value="CounterpartyOrder.Expenses">Ausgaben</MudSelectItem>
+        <MudSelectItem Value="CounterpartyOrder.Income">Einnahmen</MudSelectItem>
+        <MudSelectItem Value="CounterpartyOrder.Count">Anzahl</MudSelectItem>
+        <MudSelectItem Value="CounterpartyOrder.Latest">Zuletzt</MudSelectItem>
+        <MudSelectItem Value="CounterpartyOrder.Name">Name</MudSelectItem>
+    </MudSelect>
+    <MudSelect T="bool?" @bind-Value="_persons" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true"
+               Style="min-width: 150px; max-width: 200px" aria-label="Firmen oder Personen">
+        <MudSelectItem T="bool?" Value="null">Alle</MudSelectItem>
+        <MudSelectItem T="bool?" Value="false">Firmen</MudSelectItem>
+        <MudSelectItem T="bool?" Value="true">Personen</MudSelectItem>
+    </MudSelect>
+</MudStack>
+
+@if (_list is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    var found = _list.Find(_search, _persons, _order).ToList();
+    <MudPaper Elevation="0" Outlined="true">
+        @if (found.Count == 0)
+        {
+            <MudText Class="mud-text-secondary pa-4">@(_list.Items.Count == 0 ? "Noch niemand erkannt. Nach dem nächsten Abruf benennt Claude die Buchungen." : "Nichts gefunden.")</MudText>
+        }
+        else
+        {
+            <MudList T="string" Dense="true" ReadOnly="true" Padding="false">
+                @foreach (var c in found.Take(_shown))
+                {
+                    <MudListItem T="string" @key="c.Id">
+                        <a class="fm-transaction" href="@($"counterparties/{c.Id}")">
+                            <CounterpartyIcon IsPerson="c.IsPerson" />
+                            <div class="fm-transaction-text">
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@c.Name</MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
+                                    @(c.Count == 1 ? "1 Buchung" : $"{c.Count} Buchungen") · @c.Last.ToString("d. MMM yyyy", Format.German)
+                                </MudText>
+                            </div>
+                            <div class="fm-transaction-side">
+                                @if (c.Expenses != 0)
+                                {
+                                    <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(c.Expenses)</MudText>
+                                }
+                                @if (c.Income != 0)
+                                {
+                                    <MudText Typo="@(c.Expenses == 0 ? Typo.body1 : Typo.caption)" Class="fm-amount fm-amount-in">@Format.SignedMoney(c.Income)</MudText>
+                                }
+                            </div>
+                        </a>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </MudPaper>
+    @if (found.Count > _shown)
+    {
+        <div class="d-flex justify-center mt-3">
+            <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="() => _shown += PageSize">Mehr anzeigen</MudButton>
+        </div>
+    }
+    @if (_list.Unnamed > 0)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2" HtmlTag="p">
+            @(_list.Unnamed == 1 ? "1 Buchung" : $"{_list.Unnamed} Buchungen") ohne erkannten Namen: hier nicht dabei.
+        </MudText>
+    }
+}
+
+@code {
+    private const int PageSize = 100;
+    private CounterpartyList? _list;
+    private string? _search;
+    private CounterpartyPeriod _period;
+    private CounterpartyOrder _order;
+    private bool? _persons;
+    private int _shown = PageSize;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _list = await Queries.ListAsync(_period);
+        Categories.Changed += OnChanged;
+        Accounts.Changed += OnChanged;
+        Sync.Completed += OnChanged;
+    }
+
+    private async Task Choose(CounterpartyPeriod period)
+    {
+        _period = period;
+        _list = await Queries.ListAsync(period);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            _list = await Queries.ListAsync(_period);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy with a sync, which reports when it is done: the old list until then.
+        }
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Categories.Changed -= OnChanged;
+        Accounts.Changed -= OnChanged;
+        Sync.Completed -= OnChanged;
+    }
+}

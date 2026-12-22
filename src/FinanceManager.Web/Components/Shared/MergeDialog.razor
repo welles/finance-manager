@@ -1,0 +1,31 @@
+@using FinanceManager.Web.Services
+
+@* Which other counterparty this one is. *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudAutocomplete T="CounterpartyFigures" @bind-Value="_into" Label="Ist dasselbe wie" Variant="Variant.Outlined" Margin="Margin.Dense"
+                             SearchFunc="Search" ToStringFunc="@(c => c?.Name)" MaxItems="50" AutoFocus="true" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                @(_into is null
+                    ? $"Alle Buchungen von „{Counterparty.Name}“ laufen dann unter dem gewählten Namen, auch künftige."
+                    : $"Alle Buchungen von „{Counterparty.Name}“ laufen dann unter „{_into.Name}“, auch künftige. Einzelne Schreibweisen lassen sich dort wieder trennen.")
+            </MudText>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Abbrechen</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_into is null" OnClick="() => Dialog.Close(DialogResult.Ok(_into!.Id))">Zusammenlegen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
+    [Parameter, EditorRequired] public CounterpartyFigures Counterparty { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<CounterpartyFigures> Others { get; set; } = [];
+
+    private CounterpartyFigures? _into;
+
+    private Task<IEnumerable<CounterpartyFigures>> Search(string? text, CancellationToken ct) =>
+        Task.FromResult(new CounterpartyList(Others, 0).Find(text, null, CounterpartyOrder.Name));
+}

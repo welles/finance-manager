@@ -35,6 +35,7 @@ builder.Services.AddSingleton<FinanceManager.Web.Services.NameService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.ReviewService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.DashboardQueries>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.CounterpartyQueries>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();
