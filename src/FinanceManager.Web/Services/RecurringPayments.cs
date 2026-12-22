@@ -27,7 +27,8 @@ public sealed record RecurringPayment(
     DateOnly? PriceSince = null,
     string? Title = null,
     IReadOnlyList<int>? Bookings = null,
-    bool Recognised = false)
+    bool Recognised = false,
+    string? Guess = null)
 {
     /// <summary>Known only by its IBAN, which stays on the server.</summary>
     public bool OnlyIban => !Recognised && Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true;
@@ -82,7 +83,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var names = await db.SubscriptionNames.AsNoTracking().ToListAsync(ct);
         var found = Find(debits, today);
         var titles = Match(found, names);
-        return found.Select(p => titles.TryGetValue(p, out var name) && name.Name.Length > 0 ? p with { Title = name.Name } : p).ToList();
+        return found.Select(p => titles.TryGetValue(p, out var name) && name.Name.Length > 0 ? p with { Title = name.Name, Guess = name.Guess } : p).ToList();
     }
 
     /// <summary>Which stored name belongs to which payment: the same counterparty and a similar amount, the closest pairs
@@ -153,11 +154,13 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var next = last.BookingDate.AddDays(match.Days);
         // Ended: the next payment is overdue by more than half an interval.
         if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
-        var label = stream.GroupBy(t => t.Counterparty?.Name ?? t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
+        // Recognised names first: bookings before the start date have none, however many they are.
+        var recognised = stream.Where(t => t.Counterparty is not null).ToList();
+        var label = (recognised.Count > 0 ? recognised : stream).GroupBy(t => t.Counterparty?.Name ?? t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
         var price = PriceBefore(stream, match.Days);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
             price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since,
-            Bookings: stream.Select(t => t.Id).ToList(), Recognised: stream.Any(t => t.Counterparty is not null));
+            Bookings: stream.Select(t => t.Id).ToList(), Recognised: recognised.Count > 0);
     }
 
     private static bool Fits((Interval Interval, int Days, int Tolerance) i, int count, List<int> gaps, int? minimum)

@@ -21,8 +21,16 @@
                     <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @Transaction.CounterpartyName</MudText>
                 }
             </MudStack>
+            @if (Transaction.NamingUnsure)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Claude ist sich bei den Namen nicht sicher.</MudText>
+            }
             <MudTextField @bind-Value="_name" Label="Empfänger/Absender" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxName"
                           HelperText="@(_goesForAll ? "Gilt für alle Buchungen mit dieser Schreibweise." : "Gilt nur für diese Buchung.")" />
+            @if (_claudeSaysService)
+            {
+                <MudCheckBox T="bool" @bind-Value="_goesForAll" Dense="true" Color="Color.Primary" Label="Empfänger für alle Buchungen mit dieser Schreibweise" />
+            }
             <MudTextField @bind-Value="_purpose" Label="Zweck" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxPurpose" />
             <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
                 <MudSelectItem T="int?" Value="null">Keine (nicht automatisch zuordnen)</MudSelectItem>
@@ -66,6 +74,9 @@
     private string? _key;
     private bool _remember;
     private bool _goesForAll;
+
+    /// <summary>Taken for a payment service by Claude, which may be wrong: the user can say so.</summary>
+    private bool _claudeSaysService;
     private bool _busy;
     private string? _name;
     private string? _purpose;
@@ -80,6 +91,7 @@
         _categoryId = Transaction.CategoryId;
         _key = CounterpartyKey.For(Transaction);
         _goesForAll = await Names.GoesForAllAsync(_key);
+        _claudeSaysService = !_goesForAll && _key is not null && CounterpartyKey.SuggestRule(_key);
         _name = Transaction.Counterparty?.Name ?? Transaction.CounterpartyName;
         _purpose = Transaction.ShownPurpose;
         // Off by default: a rule re-sorts every booking of this counterparty, which the user should choose knowingly.
@@ -92,9 +104,11 @@
         try
         {
             var name = Changed(_name, Transaction.Counterparty?.Name ?? Transaction.CounterpartyName);
+            var forAll = _claudeSaysService && _goesForAll && !string.IsNullOrWhiteSpace(_name);
+            if (forAll) name = _name!.Trim();
             var purpose = Changed(_purpose, Transaction.ShownPurpose);
             var renamed = name is not null || purpose is not null;
-            if (renamed) await Names.SaveAsync(Transaction.Id, name, purpose);
+            if (renamed) await Names.SaveAsync(Transaction.Id, name, purpose, forAll);
             // Only the names corrected: that is no choice of a category.
             if (!renamed || _remember || _categoryId != Transaction.CategoryId)
                 await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);

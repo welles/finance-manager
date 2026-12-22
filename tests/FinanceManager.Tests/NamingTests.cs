@@ -249,6 +249,46 @@ public sealed class NamingTests : IAsyncDisposable
         Assert.False(await Names.GoesForAllAsync("mollie"));
         await Names.SaveAsync(c, "Laden C", null);
         Assert.Equal(("Shop B", "Laden C"), ((await Get(b)).ShownName, (await Get(c)).ShownName));
+        // No payment service after all, says the user.
+        await Names.SaveAsync(c, "Laden C", null, forAll: true);
+        Assert.Equal(("Laden C", "Laden C"), ((await Get(a)).ShownName, (await Get(b)).ShownName));
+        Assert.True(await Names.GoesForAllAsync("mollie"));
+    }
+
+    [Theory]
+    [InlineData("LIDL SAGT DANKE", "Lidl")]
+    [InlineData("DB VERTRIEB", "Deutsche Bahn")]
+    public async Task A_shop_called_a_payment_service_by_mistake_stays_known(string spelling, string name)
+    {
+        _model.Names[spelling] = new(name, false, "", true);
+        await Add(spelling, null, -10_00);
+        await Namer.RunAsync();
+        _model.Names[spelling] = new(name, false, "", true, ViaService: true);
+        await Add(spelling, null, -11_00);
+
+        await Namer.RunAsync();
+
+        await using var db = _server.Db();
+        Assert.Equal(name, (await db.CounterpartyAliases.Include(a => a.Counterparty).SingleAsync()).Counterparty?.Name);
+    }
+
+    [Fact]
+    public async Task A_subscription_goes_by_its_recognised_name_and_leaves_other_merchants_alone()
+    {
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 6, 1));
+        _model.Names["Spotify"] = new("Spotify", false, "Musik", true);
+        _model.Names["Steam"] = new("Steam", false, "Spiel", true);
+        _model.Titles["Spotify"] = new("Spotify-Abo", "Spotify Family");
+        foreach (var date in new[] { "2026-02-09", "2026-03-09", "2026-04-09", "2026-05-09" }) await Add("PayPal Europe", "Spotify", -10_99, date);
+        var last = await Add("PayPal Europe", "Spotify", -10_99, "2026-06-09");
+        await Namer.RunAsync();
+        var steam = await Add("PayPal Europe", "Steam", -9_99, "2026-06-12");
+        await Namer.RunAsync();
+
+        var payment = Assert.Single(await _server.Get<RecurringPayments>().FindAsync());
+        Assert.Contains(steam, payment.Bookings!);
+        Assert.Equal(("Spotify-Abo", "Spotify Family"), (payment.Title, payment.Guess));
+        Assert.Equal(("Spotify-Abo", "Spiel"), ((await Get(last)).ShownPurpose, (await Get(steam)).ShownPurpose));
     }
 
     [Fact]

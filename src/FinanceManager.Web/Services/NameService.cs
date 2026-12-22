@@ -16,7 +16,8 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
     /// and in future (not behind payment services); the purpose for this booking only.</summary>
     /// <param name="name">Null leaves it as it is now (Claude may have named it since the user looked), empty goes back to the bank's.</param>
     /// <param name="purpose">As <paramref name="name"/>.</param>
-    public async Task SaveAsync(int transactionId, string? name, string? purpose, CancellationToken ct = default)
+    /// <param name="forAll">The name goes for the spelling although Claude took it for a payment service.</param>
+    public async Task SaveAsync(int transactionId, string? name, string? purpose, bool forAll = false, CancellationToken ct = default)
     {
         await WriteLock.WaitAsync(ct);
         try
@@ -27,14 +28,14 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
             var rename = name is not null;
             name = Cut(name, MaxName);
             if (rename && name is null) t.CounterpartyId = null;
-            else if (name is not null && name != (t.Counterparty?.Name ?? t.CounterpartyName?.Trim()))
+            else if (name is not null && (forAll || name != (t.Counterparty?.Name ?? t.CounterpartyName?.Trim())))
             {
                 var counterparty = await GetOrAddAsync(db, name, isPerson: t.Counterparty?.IsPerson ?? false, ct);
                 // The same name in another case: the user's writing wins.
                 counterparty.Name = name;
                 await db.SaveChangesAsync(ct);
                 t.CounterpartyId = counterparty.Id;
-                if (CounterpartyKey.For(t) is { } key && !await IsServiceAsync(db, key, ct))
+                if (CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key) && (forAll || !await IsServiceAsync(db, key, ct)))
                 {
                     var alias = await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
                     if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
@@ -102,8 +103,9 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
     internal static async Task<int> SetPurposeAsync(AppDbContext db, RecurringPayment payment, string title, CancellationToken ct)
     {
         var ids = payment.Bookings ?? [];
+        // A single purchase of a similar amount at another merchant behind the same payment service is not part of it.
         return await db.Transactions.From(await db.GetStartDateAsync(ct))
-            .Where(t => ids.Contains(t.Id) && !t.PurposeByUser && t.DisplayPurpose != title)
+            .Where(t => ids.Contains(t.Id) && (t.CounterpartyId == null || t.Counterparty!.Name == payment.Label) && !t.PurposeByUser && t.DisplayPurpose != title)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.DisplayPurpose, title), ct);
     }
 

@@ -151,9 +151,12 @@ public sealed class Namer(
         var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
         // Behind a payment service every booking may be another merchant: its spelling says nothing. Also when it was
         // taken for a merchant before, unless the user said so.
-        if (key is not null && answer.ViaService && alias is not { ByUser: true })
+        var viaService = key is not null && answer.ViaService && IsOther(answer.Name, key)
+            && !string.Equals(answer.Name, await db.Counterparties.Where(c => alias != null && c.Id == alias.CounterpartyId).Select(c => c.Name)
+                .SingleOrDefaultAsync(ct), StringComparison.OrdinalIgnoreCase);
+        if (viaService && alias is not { ByUser: true })
         {
-            if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
+            if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key! });
             alias.CounterpartyId = null;
             await db.SaveChangesAsync(ct);
         }
@@ -162,7 +165,7 @@ public sealed class Namer(
         {
             counterparty = (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
             // A guess is not learnt: the next booking may tell more.
-            if (key is not null && answer.Sure && !await NameService.IsServiceAsync(db, key, ct))
+            if (key is not null && answer is { Sure: true, ViaService: false } && !await NameService.IsServiceAsync(db, key, ct))
             {
                 db.CounterpartyAliases.Add(new CounterpartyAlias { Key = key, CounterpartyId = counterparty.Value });
                 await db.SaveChangesAsync(ct);
@@ -174,6 +177,10 @@ public sealed class Namer(
             .SetProperty(t => t.DisplayPurpose, t => t.PurposeByUser ? t.DisplayPurpose : purpose)
             .SetProperty(t => t.NamingUnsure, t => !t.NameByUser && !answer.Sure).SetProperty(t => t.NamingDone, true), ct);
     }
+
+    /// <summary>A name that is not the bank's spelling itself: "Lidl" called a payment service on "LIDL" is a slip.</summary>
+    private static bool IsOther(string name, string key) =>
+        CounterpartyKey.For(name, null) is { } letters && !key.Contains(letters, StringComparison.Ordinal) && !letters.Contains(key, StringComparison.Ordinal);
 
     /// <summary>Still to be named: no transfer, and not both names entered by the user (also meanwhile).</summary>
     private static IQueryable<Transaction> Open(AppDbContext db) =>
