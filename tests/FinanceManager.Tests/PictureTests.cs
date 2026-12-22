@@ -298,6 +298,28 @@ public sealed class PictureTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_newest_purposes_without_an_answer_do_not_hold_up_the_older_ones_for_good()
+    {
+        await OnlyCategories("Wohnen");
+        foreach (var i in Enumerable.Range(1, 8))
+        {
+            if (i > 5) _model.Unanswerable.Add($"Zweck {i}");
+            else _model.Motifs[$"Zweck {i}"] = $"Motiv {i}";
+            await Add("Rewe", $"Zweck {i}", date: $"2026-06-0{i}");
+        }
+        await Painter.RunAsync();
+        Assert.Null(Book.Find(PictureKind.Motif, "Motiv 1"));
+
+        _server.Time.Advance(PicturePainter.RetryAfter);
+        await Painter.RunAsync();
+        var asked = _model.Asked.Count;
+        await Painter.RunAsync();
+
+        Assert.All(Enumerable.Range(1, 5), i => Assert.NotNull(Book.Find(PictureKind.Motif, $"Motiv {i}")));
+        Assert.Equal(asked, _model.Asked.Count); // the others are settled
+    }
+
+    [Fact]
     public async Task A_purpose_the_answer_leaves_out_is_asked_once_more_and_then_settled()
     {
         _model.Motifs["Miete"] = "Miete";
