@@ -15,6 +15,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Counterparty> Counterparties => Set<Counterparty>();
     public DbSet<CounterpartyAlias> CounterpartyAliases => Set<CounterpartyAlias>();
     public DbSet<FormerName> FormerNames => Set<FormerName>();
+    public DbSet<Picture> Pictures => Set<Picture>();
+    public DbSet<PurposeMotif> PurposeMotifs => Set<PurposeMotif>();
     public DbSet<SubscriptionName> SubscriptionNames => Set<SubscriptionName>();
     public DbSet<MonthlyReport> Reports => Set<MonthlyReport>();
 
@@ -105,6 +107,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("former_names");
             e.HasIndex(f => f.Name).IsUnique();
             e.HasOne(f => f.Counterparty).WithMany().OnDelete(DeleteBehavior.Cascade);
+        });
+        model.Entity<Picture>(e =>
+        {
+            e.ToTable("pictures");
+            e.HasIndex(p => new { p.Kind, p.Subject }).IsUnique();
+        });
+        model.Entity<PurposeMotif>(e =>
+        {
+            e.ToTable("purpose_motifs");
+            e.HasIndex(m => new { m.Purpose, m.Counterparty }).IsUnique();
         });
         model.Entity<SubscriptionName>(e =>
         {

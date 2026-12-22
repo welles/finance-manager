@@ -50,7 +50,7 @@
                         {
                             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                                 <MudStack Spacing="0">
-                                    <MudText Typo="Typo.body2">@category.Name</MudText>
+                                    <MudText Typo="Typo.body2"><CategoryLabel Name="@category.Name" /></MudText>
                                     @if (category.Description is { } description)
                                     {
                                         <MudText Typo="Typo.caption" Class="mud-text-secondary">@description</MudText>
@@ -61,6 +61,7 @@
                                     }
                                 </MudStack>
                                 <MudStack Row="true" Spacing="0">
+                                    <RedrawButton Kind="PictureKind.Category" Subject="@category.Name" />
                                     <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{category.Name} bearbeiten")"
                                                    OnClick="() => _editing = new CategoryForm.Model { Id = category.Id, Name = category.Name, Description = category.Description, Budget = category.Budget }" />
                                     <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="@($"{category.Name} löschen")"

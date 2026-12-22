@@ -57,6 +57,11 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       one (search, period, order), and a page each with averages, 12 months, categories, recurring payments, all bookings
       and the bank's spellings and IBANs. Renaming, joining two and keeping a spelling apart also go for future bookings;
       a former name leads to the present one, should Claude answer it again
+- [x] **Pictograms**: Claude draws simple SVG icons for categories, companies and what bookings and recurring payments were
+      for (one per motif, shared by all bookings with it, e.g. "Zugticket"; without a motif of its own a booking shows its
+      company's), persons get initials. In the background, at most `Anthropic__PicturesPerDay` a day, categories first;
+      only basic shapes pass the sanitiser. Any picture can be drawn anew; Claude gets names of companies and categories,
+      purposes with IBANs masked, never the names of persons as the counterparty
 - [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes
@@ -96,6 +101,8 @@ dotnet test --solution FinanceManager.slnx
 | `Anthropic__ApiKey` | Claude API key for the categorisation and the monthly report; without it only rules sort and reports have figures only |
 | `Anthropic__Model` | default `claude-opus-5-5` |
 | `Anthropic__ReportEffort` | effort for the monthly report, default `medium` (categorisation: `Anthropic__Effort`, default `low`) |
+| `Anthropic__PicturesPerDay` | drawings of pictograms a day, default 50; 0 for none |
+| `Anthropic__PictureEffort` | effort for the pictograms, default `medium` |
 | `Anthropic__ChatEffort` | effort for the chat, default `medium` |
 
 ## Enable Banking setup

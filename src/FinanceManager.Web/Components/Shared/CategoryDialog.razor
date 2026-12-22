@@ -8,20 +8,24 @@
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
-            <MudStack Spacing="0">
-                <MudText Typo="Typo.subtitle1">@Transaction.ShownName</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                    @Format.SignedMoney(Transaction.Amount, Transaction.Currency) · @Transaction.BookingDate.ToString("d. MMMM yyyy", Format.German)
-                </MudText>
-                @if (!string.IsNullOrEmpty(Transaction.RemittanceInformation))
-                {
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @string.Join(" · ", new[] { Transaction.CounterpartyName, Transaction.RemittanceInformation }.Where(s => !string.IsNullOrEmpty(s)))</MudText>
-                }
-                else if (Transaction.Counterparty is not null)
-                {
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @Transaction.CounterpartyName</MudText>
-                }
-            </MudStack>
+            <div class="fm-transaction">
+                <BookingMark Transaction="Transaction" />
+                <MudStack Spacing="0" Class="fm-transaction-text">
+                    <MudText Typo="Typo.subtitle1">@Transaction.ShownName</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        @Format.SignedMoney(Transaction.Amount, Transaction.Currency) · @Transaction.BookingDate.ToString("d. MMMM yyyy", Format.German)
+                    </MudText>
+                    @if (!string.IsNullOrEmpty(Transaction.RemittanceInformation))
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @string.Join(" · ", new[] { Transaction.CounterpartyName, Transaction.RemittanceInformation }.Where(s => !string.IsNullOrEmpty(s)))</MudText>
+                    }
+                    else if (Transaction.Counterparty is not null)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">Bei der Bank: @Transaction.CounterpartyName</MudText>
+                    }
+                </MudStack>
+                <RedrawBookingButton Transaction="Transaction" />
+            </div>
             @if (Transaction.CounterpartyId is { } counterpartyId)
             {
                 <div>
@@ -40,11 +44,11 @@
                 <MudCheckBox T="bool" @bind-Value="_goesForAll" Dense="true" Color="Color.Primary" Label="Empfänger für alle Buchungen mit dieser Schreibweise" />
             }
             <MudTextField @bind-Value="_purpose" Label="Zweck" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxPurpose" />
-            <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
+            <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter" TransformOrigin="Origin.TopCenter">
                 <MudSelectItem T="int?" Value="null">Keine (nicht automatisch zuordnen)</MudSelectItem>
                 @foreach (var category in _categories)
                 {
-                    <MudSelectItem T="int?" Value="category.Id">@category.Name</MudSelectItem>
+                    <MudSelectItem T="int?" Value="category.Id"><CategoryLabel Name="@category.Name" /></MudSelectItem>
                 }
             </MudSelect>
             @if (_key is not null)

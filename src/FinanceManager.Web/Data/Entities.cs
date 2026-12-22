@@ -393,3 +393,50 @@ public sealed class MonthlyReport
     /// <summary>The push for it went out, or was switched off when it was due; not sent later.</summary>
     public bool Announced { get; set; }
 }
+
+public enum PictureKind
+{
+    Category,
+    Counterparty,
+    /// <summary>What a booking was for ("Zugticket"), shared by all with the same motif.</summary>
+    Motif,
+}
+
+/// <summary>A pictogram Claude drew, kept by what it shows: a renamed category gets another, all bookings with one motif
+/// share theirs.</summary>
+public sealed class Picture
+{
+    public int Id { get; set; }
+    public PictureKind Kind { get; set; }
+
+    /// <summary>The name of what it shows, in lower case.</summary>
+    public required string Subject { get; set; }
+
+    /// <summary>Sanitised (see <see cref="Services.Pictures.IconSvg"/>); null while no drawing succeeded.</summary>
+    public string? Svg { get; set; }
+
+    /// <summary>Counts the drawings: part of the address, so that browsers may keep each for good.</summary>
+    public int Version { get; set; }
+
+    /// <summary>The user wants another one; this one is shown until then.</summary>
+    public bool Redraw { get; set; }
+
+    /// <summary>Failed drawings in a row.</summary>
+    public int Attempts { get; set; }
+    public DateTimeOffset? TriedAt { get; set; }
+}
+
+/// <summary>What to draw for a purpose at a counterparty, as Claude answered it.</summary>
+public sealed class PurposeMotif
+{
+    public int Id { get; set; }
+
+    /// <summary>As shown, in lower case.</summary>
+    public required string Purpose { get; set; }
+
+    /// <summary>Name in lower case; empty when not recognised.</summary>
+    public required string Counterparty { get; set; }
+
+    /// <summary>Empty when the purpose says no more than the counterparty does: its picture is shown.</summary>
+    public required string Motif { get; set; }
+}

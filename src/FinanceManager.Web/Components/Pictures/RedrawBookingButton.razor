@@ -1,0 +1,11 @@
+@using FinanceManager.Web.Data
+@inherits PictureComponent
+
+@if (Book.For(Transaction) is var (kind, subject))
+{
+    <RedrawButton Kind="kind" Subject="@subject" />
+}
+
+@code {
+    [Parameter, EditorRequired] public Transaction Transaction { get; set; } = null!;
+}

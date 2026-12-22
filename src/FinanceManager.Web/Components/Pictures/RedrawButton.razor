@@ -1,0 +1,37 @@
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services.Pictures
+@inherits PictureComponent
+@inject IPictureModel Model
+@inject ISnackbar Snackbar
+
+@if (Model.IsConfigured && Book.Find(Kind, Subject) is { } picture)
+{
+    var text = picture.Redrawing ? "Wird neu gezeichnet" : "Piktogramm neu zeichnen";
+    @if (WithText)
+    {
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Brush" Disabled="picture.Redrawing" OnClick="Redraw">@text</MudButton>
+    }
+    else
+    {
+        <MudIconButton Icon="@Icons.Material.Outlined.Brush" Size="Size.Small" Disabled="picture.Redrawing" title="@text" aria-label="@($"{text}: {Subject}")" OnClick="Redraw" />
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public PictureKind Kind { get; set; }
+    [Parameter, EditorRequired] public string Subject { get; set; } = "";
+    [Parameter] public bool WithText { get; set; }
+
+    private async Task Redraw()
+    {
+        try
+        {
+            await Pictures.RedrawAsync(Kind, Subject);
+            Snackbar.Add(Kind == PictureKind.Motif ? $"„{Subject}“ wird neu gezeichnet, für alle Buchungen damit" : "Wird neu gezeichnet, das dauert etwas", Severity.Success);
+        }
+        catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Snackbar.Add("Gerade nicht möglich. Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
+    }
+}

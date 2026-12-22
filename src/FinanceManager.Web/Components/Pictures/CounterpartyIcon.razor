@@ -1,0 +1,29 @@
+@using FinanceManager.Web.Data
+@inherits PictureComponent
+
+<div class="fm-direction fm-direction-none" role="img" aria-label="@(IsPerson ? "Person" : "Firma")">
+    @if (IsPerson && Initials(Name) is { Length: > 0 } initials)
+    {
+        <span class="fm-initials">@initials</span>
+    }
+    else if (!IsPerson && Book.Find(PictureKind.Counterparty, Name) is { } picture)
+    {
+        <img src="@picture.Url" alt="" />
+    }
+    else
+    {
+        <MudIcon Icon="@(IsPerson ? Icons.Material.Outlined.Person : Icons.Material.Outlined.Storefront)" Size="Size.Small" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public bool IsPerson { get; set; }
+
+    /// <summary>Of the first and the last word.</summary>
+    internal static string Initials(string name)
+    {
+        var letters = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetter(w[0])).Select(w => char.ToUpperInvariant(w[0])).ToList();
+        return letters.Count > 1 ? $"{letters[0]}{letters[^1]}" : string.Concat(letters);
+    }
+}

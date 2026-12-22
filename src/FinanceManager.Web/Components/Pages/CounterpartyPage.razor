@@ -28,12 +28,16 @@ else if (_detail is not { } d)
 else
 {
     <div class="fm-transaction mb-2">
-        <CounterpartyIcon IsPerson="d.Figures.IsPerson" />
+        <CounterpartyIcon Name="@d.Figures.Name" IsPerson="d.Figures.IsPerson" />
         <MudText Typo="Typo.h5" HtmlTag="h1" Style="min-width: 0; overflow-wrap: anywhere">@d.Figures.Name</MudText>
     </div>
     <div class="d-flex flex-wrap gap-2 mb-4">
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit" Disabled="_busy" OnClick="Rename">Umbenennen</MudButton>
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MergeType" Disabled="_busy" OnClick="Merge">Zusammenlegen</MudButton>
+        @if (!d.Figures.IsPerson)
+        {
+            <RedrawButton Kind="PictureKind.Counterparty" Subject="@d.Figures.Name" WithText="true" />
+        }
     </div>
 
     <div class="fm-viz">
@@ -74,6 +78,7 @@ else
                 {
                     <MudListItem T="string">
                         <div class="fm-transaction">
+                            <SubscriptionIcon Payment="p" />
                             <div class="fm-transaction-text">
                                 <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@Format.Interval(p.Interval) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)</MudText>

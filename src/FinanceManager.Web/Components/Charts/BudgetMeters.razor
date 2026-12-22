@@ -20,7 +20,7 @@
                 var state = share > 100 ? "fm-over" : share >= 80 ? "fm-warn" : "";
                 <div class="fm-row" tabindex="0"
                      data-tip="@($"{Format.Money(b.Amount)} von {Format.Money(b.Budget!.Value)}\n{b.Name}\n{share:0} % verbraucht")">
-                    <span class="fm-row-name">@b.Name</span>
+                    <span class="fm-row-name"><CategoryLabel Name="@b.Name" /></span>
                     <div class="fm-row-bar">
                         <div class="fm-meter"><div class="@state" style="width: @ChartMath.Pct(Math.Clamp(share, 0, 100))"></div></div>
                     </div>

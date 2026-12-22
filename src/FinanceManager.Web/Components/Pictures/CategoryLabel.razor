@@ -1,0 +1,8 @@
+@using FinanceManager.Web.Data
+@inherits PictureComponent
+
+<span class="fm-category-label">@if (Book.Find(PictureKind.Category, Name) is { } picture) {<img src="@picture.Url" alt="" />}@Name</span>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+}
