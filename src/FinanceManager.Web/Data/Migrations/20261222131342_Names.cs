@@ -23,16 +23,29 @@ namespace FinanceManager.Web.Data.Migrations
                 maxLength: 200,
                 nullable: true);
 
-            migrationBuilder.AddColumn<string>(
-                name: "NamingSource",
+            migrationBuilder.AddColumn<bool>(
+                name: "NameByUser",
                 table: "transactions",
-                type: "TEXT",
-                maxLength: 32,
+                type: "INTEGER",
                 nullable: false,
-                defaultValue: "None");
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "NamingDone",
+                table: "transactions",
+                type: "INTEGER",
+                nullable: false,
+                defaultValue: false);
 
             migrationBuilder.AddColumn<bool>(
                 name: "NamingUnsure",
+                table: "transactions",
+                type: "INTEGER",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "PurposeByUser",
                 table: "transactions",
                 type: "INTEGER",
                 nullable: false,
@@ -77,7 +90,7 @@ namespace FinanceManager.Web.Data.Migrations
                     Id = table.Column<int>(type: "INTEGER", nullable: false)
                         .Annotation("Sqlite:Autoincrement", true),
                     Key = table.Column<string>(type: "TEXT", nullable: false),
-                    CounterpartyId = table.Column<int>(type: "INTEGER", nullable: false),
+                    CounterpartyId = table.Column<int>(type: "INTEGER", nullable: true),
                     ByUser = table.Column<bool>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
@@ -156,11 +169,19 @@ namespace FinanceManager.Web.Data.Migrations
                 table: "transactions");
 
             migrationBuilder.DropColumn(
-                name: "NamingSource",
+                name: "NameByUser",
+                table: "transactions");
+
+            migrationBuilder.DropColumn(
+                name: "NamingDone",
                 table: "transactions");
 
             migrationBuilder.DropColumn(
                 name: "NamingUnsure",
+                table: "transactions");
+
+            migrationBuilder.DropColumn(
+                name: "PurposeByUser",
                 table: "transactions");
         }
     }

@@ -240,11 +240,14 @@ public sealed class SyncService(
             || stored.CounterpartyIban != fresh.CounterpartyIban || stored.RemittanceInformation != fresh.RemittanceInformation
             || stored.BankTransactionCode != fresh.BankTransactionCode || stored.Currency != fresh.Currency;
         if (!changed) return false;
-        // Another text: names Claude gave to the old one are asked for again.
-        if (stored.NamingSource == NamingSource.Ai
-            && (stored.CounterpartyName != fresh.CounterpartyName || stored.CounterpartyIban != fresh.CounterpartyIban
-                || stored.RemittanceInformation != fresh.RemittanceInformation))
-            (stored.NamingSource, stored.CounterpartyId, stored.DisplayPurpose, stored.NamingUnsure) = (NamingSource.None, null, null, false);
+        // Another text: names not entered by the user are found anew.
+        if (stored.CounterpartyName != fresh.CounterpartyName || stored.CounterpartyIban != fresh.CounterpartyIban
+            || stored.RemittanceInformation != fresh.RemittanceInformation)
+        {
+            if (!stored.NameByUser) stored.CounterpartyId = null;
+            if (!stored.PurposeByUser) stored.DisplayPurpose = null;
+            (stored.NamingDone, stored.NamingUnsure) = (false, false);
+        }
         stored.AmountMinor = fresh.AmountMinor;
         stored.Currency = fresh.Currency;
         stored.BookingDate = fresh.BookingDate;

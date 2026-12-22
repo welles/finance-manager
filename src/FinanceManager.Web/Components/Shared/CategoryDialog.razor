@@ -22,7 +22,7 @@
                 }
             </MudStack>
             <MudTextField @bind-Value="_name" Label="Empfänger/Absender" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxName"
-                          HelperText="@(_key is not null && CounterpartyKey.SuggestRule(_key) ? "Gilt für alle Buchungen mit dieser Schreibweise." : "Gilt nur für diese Buchung.")" />
+                          HelperText="@(_goesForAll ? "Gilt für alle Buchungen mit dieser Schreibweise." : "Gilt nur für diese Buchung.")" />
             <MudTextField @bind-Value="_purpose" Label="Zweck" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxPurpose" />
             <MudSelect T="int?" @bind-Value="_categoryId" Label="Kategorie" Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter">
                 <MudSelectItem T="int?" Value="null">Keine (nicht automatisch zuordnen)</MudSelectItem>
@@ -34,9 +34,9 @@
             @if (_key is not null)
             {
                 <MudCheckBox T="bool" @bind-Value="_remember" Dense="true" Color="Color.Primary"
-                             Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.Counterparty?.Name ?? Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
+                             Label="@($"Für alle {(Transaction.AmountMinor > 0 ? "Eingänge von" : "Zahlungen an")} {Transaction.CounterpartyName ?? "diese Gegenpartei"} merken")" />
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">
-                    @(CounterpartyKey.SuggestRule(_key)
+                    @(_goesForAll
                         ? "Ordnet auch die bisherigen und künftigen Buchungen dieser Gegenpartei so zu (außer deinen eigenen Zuordnungen)."
                         : "Ein Zahlungsdienst für viele Händler: hier besser nicht für alle merken.")
                 </MudText>
@@ -65,6 +65,7 @@
     private int? _categoryId;
     private string? _key;
     private bool _remember;
+    private bool _goesForAll;
     private bool _busy;
     private string? _name;
     private string? _purpose;
@@ -78,6 +79,7 @@
         _categories = await Categories.GetCategoriesAsync();
         _categoryId = Transaction.CategoryId;
         _key = CounterpartyKey.For(Transaction);
+        _goesForAll = await Names.GoesForAllAsync(_key);
         _name = Transaction.Counterparty?.Name ?? Transaction.CounterpartyName;
         _purpose = Transaction.ShownPurpose;
         // Off by default: a rule re-sorts every booking of this counterparty, which the user should choose knowingly.

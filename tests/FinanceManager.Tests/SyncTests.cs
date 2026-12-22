@@ -98,23 +98,30 @@ public sealed class SyncTests : IAsyncDisposable
         Assert.Equal("Shop GmbH", (await db.Transactions.SingleAsync()).CounterpartyName);
     }
 
-    [Theory]
-    [InlineData(NamingSource.Ai, NamingSource.None, null)]
-    [InlineData(NamingSource.User, NamingSource.User, "Schuhe")]
-    public async Task A_changed_text_is_named_again_unless_the_user_named_it(NamingSource source, NamingSource expected, string? purpose)
+    [Fact]
+    public async Task A_changed_text_is_named_again_but_keeps_what_the_user_entered()
     {
         await Connect();
-        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop")];
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop"), FakeBank.Debit("r2", "5.00", "2026-06-10", "Shop")];
         await Sync.SyncAsync();
         await using (var db = _server.Db())
-            await db.Transactions.ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingSource, source).SetProperty(t => t.DisplayPurpose, "Schuhe"));
-        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop GmbH")];
+        {
+            // The counterparty of the first is known by its spelling only, Claude was not asked yet.
+            db.Counterparties.Add(new Counterparty { Name = "Laden" });
+            await db.SaveChangesAsync();
+            await db.Transactions.ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, 1).SetProperty(t => t.DisplayPurpose, "Schuhe"));
+            await db.Transactions.Where(t => t.ExternalId == "ref:r2").ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.NameByUser, true).SetProperty(t => t.PurposeByUser, true).SetProperty(t => t.NamingDone, true));
+        }
+        _bank.Transactions["uid-1"] = [FakeBank.Debit("r1", "12.34", "2026-06-10", "Shop GmbH"), FakeBank.Debit("r2", "5.00", "2026-06-10", "Shop GmbH")];
 
         await Sync.SyncAsync();
 
         await using var after = _server.Db();
-        var stored = await after.Transactions.SingleAsync();
-        Assert.Equal((expected, purpose), (stored.NamingSource, stored.DisplayPurpose));
+        var stored = await after.Transactions.OrderBy(t => t.ExternalId).ToListAsync();
+        Assert.Equal([null, 1], stored.Select(t => t.CounterpartyId));
+        Assert.Equal([null, "Schuhe"], stored.Select(t => t.DisplayPurpose));
+        Assert.All(stored, t => Assert.False(t.NamingDone));
     }
 
     [Fact]

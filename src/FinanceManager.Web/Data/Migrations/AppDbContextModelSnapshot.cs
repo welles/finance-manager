@@ -247,7 +247,7 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<bool>("ByUser")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int>("CounterpartyId")
+                    b.Property<int?>("CounterpartyId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Key")
@@ -467,14 +467,16 @@ namespace FinanceManager.Web.Data.Migrations
                     b.Property<long>("ImportedAt")
                         .HasColumnType("INTEGER");
 
-                    b.Property<string>("NamingSource")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(32)
-                        .HasColumnType("TEXT")
-                        .HasDefaultValue("None");
+                    b.Property<bool>("NameByUser")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("NamingDone")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("NamingUnsure")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PurposeByUser")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("RawJson")
@@ -539,8 +541,7 @@ namespace FinanceManager.Web.Data.Migrations
                     b.HasOne("FinanceManager.Web.Data.Counterparty", "Counterparty")
                         .WithMany()
                         .HasForeignKey("CounterpartyId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Counterparty");
                 });

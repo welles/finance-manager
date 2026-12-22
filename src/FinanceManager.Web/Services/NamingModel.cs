@@ -11,7 +11,8 @@ namespace FinanceManager.Web.Services;
 public sealed record NamingItem(int Id, decimal Amount, string? Counterparty, string? Purpose, string? BankCode, string? Known);
 
 /// <param name="Name">Empty when the texts do not tell.</param>
-public sealed record BookingName(string Name, bool IsPerson, string Purpose, bool Sure);
+/// <param name="ViaService">The bank's counterparty is a payment service with other merchants behind it.</param>
+public sealed record BookingName(string Name, bool IsPerson, string Purpose, bool Sure, bool ViaService = false);
 
 public sealed record SubscriptionItem(int Id, string Counterparty, IReadOnlyList<string> Texts, decimal Amount, Interval Interval, string? Category);
 
@@ -53,9 +54,10 @@ public sealed class ClaudeNamingModel(IOptions<ClaudeOptions> options, ILogger<C
         One company has one name however it is spelled and whatever branch it is: every EDEKA market, also "EDEKA
         MUELLER" or "E-Center", is "Edeka". If one of the known counterparties is the same company or person, use its
         exact name; keep apart what people see as different companies. Behind a payment service (PayPal, Klarna,
-        SumUp, ...) name the actual merchant when the texts tell it, else the service. When a booking has "known",
-        use exactly that name. Persons keep their full name. Empty when the texts do not tell who it is.
+        SumUp, Mollie, ...) name the actual merchant when the texts tell it, else the service. When a booking has
+        "known", use exactly that name, unless the counterparty is a payment service. Persons keep their full name. Empty when the texts do not tell who it is.
         person: true for a private person.
+        service: true when the bank's counterparty is such a payment service, whose payments go to many merchants.
         purpose: what it was for, in a few German words ("Google One", "Miete Januar", "Einkauf", "Gehalt Dezember
         2026"). Keep what helps to recognise it (month, product, invoice number of a bill), drop card data, dates and
         codes. Empty when the texts say nothing about it; do not repeat the name.
@@ -85,11 +87,12 @@ public sealed class ClaudeNamingModel(IOptions<ClaudeOptions> options, ILogger<C
             id = new { type = "integer" },
             name = new { type = "string" },
             person = new { type = "boolean" },
+            service = new { type = "boolean" },
             purpose = new { type = "string" },
             sure = new { type = "boolean" },
-        }, ["id", "name", "person", "purpose", "sure"], ct);
+        }, ["id", "name", "person", "service", "purpose", "sure"], ct);
         return Parse(answer, items.Select(i => i.Id), r => new BookingName(Text(r, "name"), r.GetProperty("person").GetBoolean(),
-            Text(r, "purpose"), r.GetProperty("sure").GetBoolean()));
+            Text(r, "purpose"), r.GetProperty("sure").GetBoolean(), r.GetProperty("service").GetBoolean()));
     }
 
     public async Task<IReadOnlyDictionary<int, SubscriptionTitle>> NameSubscriptionsAsync(IReadOnlyList<SubscriptionItem> items, CancellationToken ct)

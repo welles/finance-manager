@@ -34,25 +34,27 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
                 counterparty.Name = name;
                 await db.SaveChangesAsync(ct);
                 t.CounterpartyId = counterparty.Id;
-                if (CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key))
+                if (CounterpartyKey.For(t) is { } key && !await IsServiceAsync(db, key, ct))
                 {
                     var alias = await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
                     if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
                     (alias.CounterpartyId, alias.ByUser) = (counterparty.Id, true);
                     var others = (await db.Transactions.AsNoTracking()
-                            .Where(x => x.Id != t.Id && (x.NamingSource != NamingSource.User || x.CounterpartyId == before))
+                            .Where(x => x.Id != t.Id && (!x.NameByUser || (before != null && x.CounterpartyId == before)))
                             .Select(x => new { x.Id, x.CounterpartyName, x.CounterpartyIban }).ToListAsync(ct))
                         .Where(x => CounterpartyKey.For(x.CounterpartyName, x.CounterpartyIban) == key).Select(x => x.Id).ToList();
                     await db.Transactions.Where(x => others.Contains(x.Id))
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.CounterpartyId, counterparty.Id).SetProperty(x => x.NamingUnsure, false), ct);
                 }
             }
+            var purposeGiven = purpose is not null;
             if (purpose is not null)
             {
                 purpose = Cut(purpose, MaxPurpose);
                 t.DisplayPurpose = purpose == Cut(t.RemittanceInformation, MaxPurpose) ? null : purpose;
             }
-            t.NamingSource = NamingSource.User;
+            t.NameByUser |= rename;
+            t.PurposeByUser |= purposeGiven;
             t.NamingUnsure = false;
             await db.SaveChangesAsync(ct);
             await RemoveUnusedAsync(db, ct);
@@ -63,6 +65,18 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         }
         categories.NotifyChanged();
     }
+
+    /// <summary>Whether a corrected counterparty goes for all bookings with this key.</summary>
+    public async Task<bool> GoesForAllAsync(string? key, CancellationToken ct = default)
+    {
+        if (key is null) return false;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return !await IsServiceAsync(db, key, ct);
+    }
+
+    /// <summary>A payment service: a well-known one, or one Claude recognised.</summary>
+    internal static async Task<bool> IsServiceAsync(AppDbContext db, string key, CancellationToken ct) =>
+        !CounterpartyKey.SuggestRule(key) || await db.CounterpartyAliases.AnyAsync(a => a.Key == key && a.CounterpartyId == null, ct);
 
     /// <summary>The user's name for a recurring payment, also the purpose of its bookings.</summary>
     public async Task RenameSubscriptionAsync(RecurringPayment payment, string name, CancellationToken ct = default)
@@ -89,7 +103,7 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
     {
         var ids = payment.Bookings ?? [];
         return await db.Transactions.From(await db.GetStartDateAsync(ct))
-            .Where(t => ids.Contains(t.Id) && t.NamingSource != NamingSource.User && t.DisplayPurpose != title)
+            .Where(t => ids.Contains(t.Id) && !t.PurposeByUser && t.DisplayPurpose != title)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.DisplayPurpose, title), ct);
     }
 

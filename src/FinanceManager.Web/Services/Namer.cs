@@ -56,17 +56,18 @@ public sealed class Namer(
 
     private static async Task<int> ApplyKnownAsync(AppDbContext db, DateOnly? start, CancellationToken ct)
     {
-        var aliases = await db.CounterpartyAliases.AsNoTracking().ToDictionaryAsync(a => a.Key, a => a.CounterpartyId, ct);
+        var aliases = await db.CounterpartyAliases.AsNoTracking().Where(a => a.CounterpartyId != null)
+            .ToDictionaryAsync(a => a.Key, a => a.CounterpartyId, ct);
         if (aliases.Count == 0) return 0;
         var open = await db.Transactions.From(start).AsNoTracking()
-            .Where(t => t.CounterpartyId == null && t.TransferAccountId == null && t.NamingSource != NamingSource.User)
+            .Where(t => t.CounterpartyId == null && t.TransferAccountId == null && !t.NameByUser)
             .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct);
         var changed = 0;
         foreach (var group in open.Select(t => (t.Id, Key: CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)))
                      .Where(t => t.Key is not null && aliases.ContainsKey(t.Key)).GroupBy(t => aliases[t.Key!], t => t.Id))
         {
             var ids = group.ToList();
-            changed += await db.Transactions.Where(t => ids.Contains(t.Id) && t.CounterpartyId == null && t.NamingSource != NamingSource.User)
+            changed += await db.Transactions.Where(t => ids.Contains(t.Id) && t.CounterpartyId == null && !t.NameByUser)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, group.Key), ct);
         }
         return changed;
@@ -76,7 +77,7 @@ public sealed class Namer(
     private async Task NameBookingsAsync(AppDbContext db, DateOnly? start, Action<int> written, CancellationToken ct)
     {
         var open = await db.Transactions.From(start).AsNoTracking()
-            .Where(t => t.NamingSource == NamingSource.None && t.TransferAccountId == null && t.Status == TransactionStatus.Booked)
+            .Where(t => !t.NamingDone && t.TransferAccountId == null && t.Status == TransactionStatus.Booked)
             .OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
             .Select(t => new { t.Id, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, t.RemittanceInformation, t.BankTransactionCode })
             .ToListAsync(ct);
@@ -84,11 +85,13 @@ public sealed class Namer(
         var batches = new Stack<int[]>(open.Select(t => t.Id).Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
         var byId = open.ToDictionary(t => t.Id);
         var failed = new List<int>();
+        var retried = new HashSet<int>();
         var answered = false;
         while (batches.TryPop(out var batch))
         {
             // Read anew for each batch: what the one before found (or the user corrected) helps this one.
-            var aliases = await db.CounterpartyAliases.AsNoTracking().Include(a => a.Counterparty).ToDictionaryAsync(a => a.Key, a => a.Counterparty.Name, ct);
+            var aliases = await db.CounterpartyAliases.AsNoTracking().Include(a => a.Counterparty).Where(a => a.CounterpartyId != null)
+                .ToDictionaryAsync(a => a.Key, a => a.Counterparty!.Name, ct);
             var known = await db.Counterparties.AsNoTracking().OrderByDescending(c => c.Id).Take(MaxKnown).Select(c => c.Name).ToListAsync(ct);
             var items = batch.Select(id => byId[id]).Select(t => new NamingItem(t.Id, t.AmountMinor / 100m, t.CounterpartyName,
                 t.RemittanceInformation, t.BankTransactionCode, keys[t.Id] is { } key ? aliases.GetValueOrDefault(key) : null)).ToList();
@@ -120,11 +123,13 @@ public sealed class Namer(
                 log.LogWarning(e, "Naming with Claude failed");
                 break;
             }
+            // Left out of the answer: asked once more, then kept as the bank wrote it.
+            var again = batch.Where(id => !answers.ContainsKey(id) && retried.Add(id)).ToArray();
+            if (again.Length > 0) batches.Push(again);
             await names.WriteLock.WaitAsync(ct);
             try
             {
-                foreach (var id in batch)
-                    // Left out of the answer: named by nobody, not asked again.
+                foreach (var id in batch.Except(again))
                     await StoreAsync(db, id, keys[id], answers.GetValueOrDefault(id) ?? new BookingName("", false, "", true), ct);
             }
             finally
@@ -134,37 +139,42 @@ public sealed class Namer(
             written(batch.Length);
         }
         if (await GiveUpAsync(db, answered, failed.Count, ct))
-            await Open(db).Where(t => failed.Contains(t.Id)).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingSource, NamingSource.Ai), ct);
+            await Open(db).Where(t => failed.Contains(t.Id)).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingDone, true), ct);
     }
 
     private async Task StoreAsync(AppDbContext db, int id, string? key, BookingName answer, CancellationToken ct)
     {
         // Corrected while Claude was asked: its answer must not even leave a counterparty behind.
-        if (!await Open(db).AnyAsync(t => t.Id == id, ct)) return;
-        // Behind a payment service every booking may be another merchant: its spelling says nothing.
-        var spelling = key is not null && CounterpartyKey.SuggestRule(key) ? key : null;
-        var known = spelling is null ? null
-            : await db.CounterpartyAliases.AsNoTracking().Where(a => a.Key == spelling).Select(a => (int?)a.CounterpartyId).SingleOrDefaultAsync(ct);
-        var counterparty = known;
+        if (!await Open(db).AnyAsync(t => t.Id == id && !(t.NameByUser && t.PurposeByUser), ct)) return;
+        var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
+        // Behind a payment service every booking may be another merchant: its spelling says nothing. Also when it was
+        // taken for a merchant before, unless the user said so.
+        if (key is not null && answer.ViaService && alias is not { ByUser: true })
+        {
+            if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
+            alias.CounterpartyId = null;
+            await db.SaveChangesAsync(ct);
+        }
+        var counterparty = alias?.CounterpartyId;
         if (counterparty is null && NameService.Cut(answer.Name, NameService.MaxName) is { } name)
         {
             counterparty = (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
             // A guess is not learnt: the next booking may tell more.
-            if (spelling is not null && answer.Sure)
+            if (key is not null && answer.Sure && !await NameService.IsServiceAsync(db, key, ct))
             {
-                db.CounterpartyAliases.Add(new CounterpartyAlias { Key = spelling, CounterpartyId = counterparty.Value });
+                db.CounterpartyAliases.Add(new CounterpartyAlias { Key = key, CounterpartyId = counterparty.Value });
                 await db.SaveChangesAsync(ct);
             }
         }
         var purpose = NameService.Cut(answer.Purpose, NameService.MaxPurpose);
         await Open(db).Where(t => t.Id == id).ExecuteUpdateAsync(s => s
-            .SetProperty(t => t.CounterpartyId, counterparty).SetProperty(t => t.DisplayPurpose, purpose)
-            .SetProperty(t => t.NamingUnsure, !answer.Sure).SetProperty(t => t.NamingSource, NamingSource.Ai), ct);
+            .SetProperty(t => t.CounterpartyId, t => t.NameByUser ? t.CounterpartyId : counterparty)
+            .SetProperty(t => t.DisplayPurpose, t => t.PurposeByUser ? t.DisplayPurpose : purpose)
+            .SetProperty(t => t.NamingUnsure, t => !t.NameByUser && !answer.Sure).SetProperty(t => t.NamingDone, true), ct);
     }
 
-    /// <summary>Still to be named: not corrected by the user or found to be a transfer meanwhile.</summary>
-    private static IQueryable<Transaction> Open(AppDbContext db) =>
-        db.Transactions.Where(t => t.NamingSource == NamingSource.None && t.TransferAccountId == null);
+    /// <summary>Still to be named, and not found to be a transfer meanwhile.</summary>
+    private static IQueryable<Transaction> Open(AppDbContext db) => db.Transactions.Where(t => !t.NamingDone && t.TransferAccountId == null);
 
     /// <summary>Asks for the names of new recurring payments, and keeps the known ones on their bookings and amounts.</summary>
     private async Task<int> NameSubscriptionsAsync(AppDbContext db, CancellationToken ct)
@@ -197,6 +207,7 @@ public sealed class Namer(
         }
         var batches = new Stack<SubscriptionItem[]>(items.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
         var failed = new List<int>();
+        var retried = new HashSet<int>();
         var answered = false;
         while (batches.TryPop(out var batch))
         {
@@ -204,7 +215,9 @@ public sealed class Namer(
             {
                 var titles = await model.NameSubscriptionsAsync(batch, ct);
                 answered = true;
-                foreach (var item in batch) Remember(item.Id, titles.GetValueOrDefault(item.Id));
+                var again = batch.Where(i => !titles.ContainsKey(i.Id) && retried.Add(i.Id)).ToArray();
+                if (again.Length > 0) batches.Push(again);
+                foreach (var item in batch.Except(again)) Remember(item.Id, titles.GetValueOrDefault(item.Id));
                 await db.SaveChangesAsync(ct);
             }
             catch (ClassifierAnswerException e)
