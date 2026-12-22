@@ -82,7 +82,8 @@ public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatS
         catch (Exception e)
         {
             conversation.Turns.RemoveRange(before, conversation.Turns.Count - before);
-            if (e is not OperationCanceledException) log.LogError(e, "Chat request failed");
+            // Not when the page closed; a timeout (also an OperationCanceledException) is an error.
+            if (!ct.IsCancellationRequested) log.LogError(e, "Chat request failed");
             throw;
         }
     }

@@ -94,7 +94,7 @@ else
             // A new chat meanwhile: the answer belongs to the old one.
             if (conversation == _conversation) _messages.Add(new Shown(false, answer.Length > 0 ? answer : "(keine Antwort)"));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
         {
             return;
         }
