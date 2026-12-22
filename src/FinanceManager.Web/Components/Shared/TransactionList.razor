@@ -99,5 +99,5 @@ else
         : ("fm-direction-out", Icons.Material.Filled.NorthEast, "Ausgabe");
 
     private static string AmountClass(Transaction t) =>
-        t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.Amount < 0 ? "fm-amount" : "fm-amount fm-amount-in";
+        t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.AmountMinor > 0 ? "fm-amount fm-amount-in" : "fm-amount";
 }
