@@ -105,34 +105,49 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         t.CategoryId = categoryId;
         t.CategorySource = CategorySource.User;
         var key = CounterpartyKey.For(t);
-        var incoming = t.AmountMinor > 0;
         if (remember && key is not null && categoryId is { } category)
         {
-            var rule = await db.CategoryRules.SingleOrDefaultAsync(r => r.Counterparty == key && r.Incoming == incoming, ct);
-            if (rule is null)
-            {
-                rule = new CategoryRule { Counterparty = key, Incoming = incoming, CreatedAt = time.GetUtcNow() };
-                db.CategoryRules.Add(rule);
-            }
-            rule.CategoryId = category;
-            rule.Label = t.CounterpartyName ?? t.CounterpartyIban;
+            await SetRuleAsync(db, t, key, category, ct);
         }
         await db.SaveChangesAsync(ct);
         if (remember && key is not null && categoryId is not null) await ApplyRulesAsync(db, ct);
         Changed?.Invoke();
     }
 
-    /// <summary>The user's answer for bookings Claude was not sure about; those decided meanwhile stay as they are.</summary>
-    /// <returns>The bookings that were still open.</returns>
-    public async Task<List<int>> AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, CancellationToken ct = default)
+    /// <summary>Adds or changes the rule for the booking's counterparty and direction; the caller saves.</summary>
+    private async Task SetRuleAsync(AppDbContext db, Transaction t, string key, int categoryId, CancellationToken ct)
+    {
+        var incoming = t.AmountMinor > 0;
+        var rule = await db.CategoryRules.SingleOrDefaultAsync(r => r.Counterparty == key && r.Incoming == incoming, ct);
+        if (rule is null)
+        {
+            rule = new CategoryRule { Counterparty = key, Incoming = incoming, CreatedAt = time.GetUtcNow() };
+            db.CategoryRules.Add(rule);
+        }
+        rule.CategoryId = categoryId;
+        rule.Label = t.CounterpartyName ?? t.CounterpartyIban;
+    }
+
+    /// <summary>The user's answer for bookings of one counterparty Claude was not sure about; those decided meanwhile stay
+    /// as they are.</summary>
+    /// <param name="remember">Also a rule for the counterparty, unless one of them was decided meanwhile.</param>
+    public async Task AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, bool remember, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var open = db.Transactions.Where(t => transactionIds.Contains(t.Id)
-            && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear));
-        var answered = await open.Select(t => t.Id).ToListAsync(ct);
-        await open.ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, categoryId).SetProperty(t => t.CategorySource, CategorySource.User), ct);
+        // All or nothing: after a failure the question is still there to be answered again.
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            var open = await db.Transactions.Where(t => transactionIds.Contains(t.Id)
+                && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear)).ToListAsync(ct);
+            foreach (var t in open) (t.CategoryId, t.CategorySource) = (categoryId, CategorySource.User);
+            remember = remember && open.Count == transactionIds.Count;
+            if (remember && categoryId is { } category && open.Count > 0 && CounterpartyKey.For(open[0]) is { } key)
+                await SetRuleAsync(db, open[0], key, category, ct);
+            await db.SaveChangesAsync(ct);
+            if (remember && categoryId is not null) await ApplyRulesAsync(db, ct);
+            await transaction.CommitAsync(ct);
+        }
         Changed?.Invoke();
-        return answered;
     }
 
     public async Task<List<CategoryRule>> GetRulesAsync(CancellationToken ct = default)
