@@ -8,7 +8,7 @@ namespace FinanceManager.Web.Services.Pictures;
 
 /// <summary>Has Claude draw what is missing, one after the other: first what the user wants drawn anew, then categories,
 /// companies and motifs, those with the most bookings first. At most <see cref="ClaudeOptions.PicturesPerDay"/> a day. A
-/// drawing that fails waits longer each time and is given up after <see cref="MaxAttempts"/>.</summary>
+/// drawing that fails waits longer each time and after <see cref="MaxAttempts"/> is left alone for <see cref="GiveUpFor"/>.</summary>
 public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IPictureModel model, PictureService pictures,
     IOptions<ClaudeOptions> options, TimeProvider time, ILogger<PicturePainter> log)
 {
@@ -16,6 +16,9 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
 
     /// <summary>After a failed drawing, doubled each time; also the pause when Claude cannot be reached.</summary>
     public static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
+
+    /// <summary>Then another try: the model or the prompt may be a better one.</summary>
+    public static readonly TimeSpan GiveUpFor = TimeSpan.FromDays(30);
 
     /// <summary>Known motifs Claude is told, the most recent ones.</summary>
     private const int MaxKnown = 300;
@@ -30,6 +33,10 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
     private readonly SemaphoreSlim _lock = new(1, 1);
     private DateTimeOffset _pausedUntil = DateTimeOffset.MinValue;
 
+    /// <summary>Requests for motifs are not among the drawings of the day: when none is answered they wait, twice as long each time.</summary>
+    private DateTimeOffset _motifsPausedUntil = DateTimeOffset.MinValue;
+    private int _motifFailures;
+
     private sealed record Wanted(PictureKind Kind, string Name, string? Hint);
 
     /// <summary>Returns how many were drawn.</summary>
@@ -41,7 +48,7 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
             if (!model.IsConfigured || options.Value.PicturesPerDay <= 0 || time.GetUtcNow() < _pausedUntil) return 0;
             try
             {
-                await FindMotifsAsync(ct);
+                if (time.GetUtcNow() >= _motifsPausedUntil) await FindMotifsAsync(ct);
                 var drawn = 0;
                 var tried = new HashSet<(PictureKind, string)>();
                 // Looked up anew after each drawing, which takes a while: what the user asks for meanwhile goes first.
@@ -104,22 +111,20 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
         var known = await db.Pictures.AsNoTracking()
             .Select(p => new { p.Kind, p.Subject, HasSvg = p.Svg != null, p.Redraw, p.Attempts, p.TriedAt }).ToDictionaryAsync(p => (p.Kind, p.Subject), ct);
         var now = time.GetUtcNow();
-        Wanted? missing = null;
+        // First what the user asked for, also when no booking shows it any more.
+        var redraw = known.Values.Where(p => p.Redraw && !tried.Contains((p.Kind, p.Subject)) && !Waits(p.Attempts, p.TriedAt)).OrderBy(p => p.TriedAt).FirstOrDefault();
+        if (redraw is not null)
+            return (wanted.FirstOrDefault(w => w.Kind == redraw.Kind && PictureService.Subject(w.Name) == redraw.Subject) ?? new Wanted(redraw.Kind, redraw.Subject, null), true);
         foreach (var w in wanted)
         {
             var key = (w.Kind, PictureService.Subject(w.Name));
             if (tried.Contains(key)) continue;
-            if (!known.TryGetValue(key, out var picture))
-            {
-                missing ??= w;
-                continue;
-            }
-            if ((picture.HasSvg && !picture.Redraw) || picture.Attempts >= MaxAttempts
-                || (picture.Attempts > 0 && now - picture.TriedAt < RetryAfter * Math.Pow(2, picture.Attempts - 1))) continue;
-            if (picture.Redraw) return (w, true);
-            missing ??= w;
+            if (!known.TryGetValue(key, out var picture) || (!picture.HasSvg && !Waits(picture.Attempts, picture.TriedAt))) return (w, false);
         }
-        return missing is null ? null : (missing, false);
+        return null;
+
+        bool Waits(int attempts, DateTimeOffset? triedAt) => attempts > 0
+            && now - triedAt < (attempts >= MaxAttempts ? GiveUpFor : RetryAfter * Math.Pow(2, attempts - 1));
     }
 
     private static async Task<List<Wanted>> WantedAsync(AppDbContext db, CancellationToken ct)
@@ -167,6 +172,7 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
             {
                 var motifs = await model.FindMotifsAsync(known, batch, ct);
                 answered = true;
+                _motifFailures = 0;
                 await StoreAsync(db, batch, motifs, ct);
             }
             catch (ClassifierAnswerException e)
@@ -181,7 +187,13 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
                 else
                 {
                     failed.Add(batch[0]);
-                    if (!answered && failed.Count >= MaxFailures) return;
+                    if (!answered && failed.Count >= MaxFailures)
+                    {
+                        var pause = RetryAfter * Math.Min(24, Math.Pow(2, _motifFailures++));
+                        _motifsPausedUntil = time.GetUtcNow() + pause;
+                        log.LogWarning("Claude answers for no motif, next try in {Pause}", pause);
+                        return;
+                    }
                 }
             }
         }
@@ -216,15 +228,15 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
 
 /// <summary>Runs the painter beside the sync, which must not wait for it: soon after something changed, and every few
 /// minutes for what failed or waits for a new day.</summary>
-public sealed class PictureWorker(PicturePainter painter, IPictureModel model, PictureService pictures, CategoryService categories, SyncService sync,
-    IOptions<SyncOptions> options, ILogger<PictureWorker> log) : BackgroundService
+public sealed class PictureWorker(PicturePainter painter, PictureService pictures, CategoryService categories, SyncService sync,
+    ILogger<PictureWorker> log) : BackgroundService
 {
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(10);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Off together with the sync: background work, not for tests and single runs.
-        if (!options.Value.Enabled || !model.IsConfigured) return;
+        if (!pictures.CanDraw) return;
         using var wake = new SemaphoreSlim(0, 1);
         void Wake()
         {

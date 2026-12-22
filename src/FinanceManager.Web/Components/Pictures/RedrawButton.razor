@@ -1,10 +1,8 @@
 @using FinanceManager.Web.Data
-@using FinanceManager.Web.Services.Pictures
 @inherits PictureComponent
-@inject IPictureModel Model
 @inject ISnackbar Snackbar
 
-@if (Model.IsConfigured && Book.Find(Kind, Subject) is { } picture)
+@if (Pictures.CanDraw && Book.Find(Kind, Subject) is { } picture)
 {
     var text = picture.Redrawing ? "Wird neu gezeichnet" : "Piktogramm neu zeichnen";
     @if (WithText)
@@ -27,7 +25,7 @@
         try
         {
             await Pictures.RedrawAsync(Kind, Subject);
-            Snackbar.Add(Kind == PictureKind.Motif ? $"„{Subject}“ wird neu gezeichnet, für alle Buchungen damit" : "Wird neu gezeichnet, das dauert etwas", Severity.Success);
+            Snackbar.Add(Kind == PictureKind.Motif ? $"„{Subject}“ wird für alle Buchungen damit neu gezeichnet, das kann bis morgen dauern" : "Wird neu gezeichnet, das kann bis morgen dauern", Severity.Success);
         }
         catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
         {

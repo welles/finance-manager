@@ -1,5 +1,6 @@
 using FinanceManager.Web.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace FinanceManager.Web.Services.Pictures;
 
@@ -28,9 +29,16 @@ public sealed class PictureBook(IReadOnlyDictionary<(PictureKind Kind, string Su
 }
 
 /// <summary>The pictures as the pages show them, and the user's wish for another one.</summary>
-public sealed class PictureService(IDbContextFactory<AppDbContext> dbFactory)
+public sealed class PictureService(IDbContextFactory<AppDbContext> dbFactory, IPictureModel model, IOptions<ClaudeOptions> claude,
+    IOptions<Banking.SyncOptions> sync)
 {
+    /// <summary>One reading after the other: the last to read is the last to write <see cref="Book"/>.</summary>
+    private readonly SemaphoreSlim _reload = new(1, 1);
+
     private volatile PictureBook _book = PictureBook.Empty;
+
+    /// <summary>Whether <see cref="PictureWorker"/> draws at all; otherwise nobody would serve a wish.</summary>
+    public bool CanDraw => model.IsConfigured && claude.Value.PicturesPerDay > 0 && sync.Value.Enabled;
 
     /// <summary>As of the last <see cref="ReloadAsync"/>.</summary>
     public PictureBook Book => _book;
@@ -46,12 +54,20 @@ public sealed class PictureService(IDbContextFactory<AppDbContext> dbFactory)
 
     public async Task ReloadAsync(CancellationToken ct = default)
     {
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var pictures = await db.Pictures.AsNoTracking().Where(p => p.Svg != null)
-            .Select(p => new { p.Id, p.Kind, p.Subject, p.Version, p.Redraw }).ToListAsync(ct);
-        var motifs = await db.PurposeMotifs.AsNoTracking().Where(m => m.Motif != "").ToListAsync(ct);
-        _book = new PictureBook(pictures.ToDictionary(p => (p.Kind, p.Subject), p => new PictureRef($"/pictures/{p.Id}/{p.Version}", p.Redraw)),
-            motifs.ToDictionary(m => (m.Purpose, m.Counterparty), m => m.Motif));
+        await _reload.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var pictures = await db.Pictures.AsNoTracking().Where(p => p.Svg != null)
+                .Select(p => new { p.Id, p.Kind, p.Subject, p.Version, p.Redraw }).ToListAsync(ct);
+            var motifs = await db.PurposeMotifs.AsNoTracking().Where(m => m.Motif != "").ToListAsync(ct);
+            _book = new PictureBook(pictures.ToDictionary(p => (p.Kind, p.Subject), p => new PictureRef($"/pictures/{p.Id}/{p.Version}", p.Redraw)),
+                motifs.ToDictionary(m => (m.Purpose, m.Counterparty), m => m.Motif));
+        }
+        finally
+        {
+            _reload.Release();
+        }
         Changed?.Invoke();
     }
 
