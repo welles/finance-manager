@@ -22,6 +22,18 @@ public static class CounterpartyKey
     /// services.</summary>
     public static bool SuggestRule(string key) => !Intermediaries.Any(i => key.Contains(i, StringComparison.Ordinal));
 
+    /// <summary>The name without the trailing words with digits ("REWE SAGT DANKE 4711" becomes "REWE SAGT DANKE",
+    /// "Check24 Vergleichsportal" stays): what bookings under one key have in common, so a search finds them all.</summary>
+    public static string Readable(string name)
+    {
+        // Trailing words with digits removed, the spacing of the rest kept (a search must find the stored text).
+        var trimmed = name.Trim();
+        // Unambiguous and without backtracking: a crafted name must not stall the sync worker.
+        var cut = System.Text.RegularExpressions.Regex.Replace(trimmed, @"(\s+[^\s\d]*\d\S*)+$", "",
+            System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+        return cut.Length >= 2 ? cut : trimmed;
+    }
+
     private static string? Letters(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;

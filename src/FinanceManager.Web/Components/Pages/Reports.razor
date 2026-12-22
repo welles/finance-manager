@@ -1,0 +1,222 @@
+@page "/reports"
+@page "/reports/{MonthParameter}"
+@using System.Globalization
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Notifications
+@using FinanceManager.Web.Services
+@inject ReportService Service
+@inject ReportQueries Queries
+@inject IReportWriter Writer
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@implements IDisposable
+
+<PageTitle>Monatsbericht · Finanzen</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" GutterBottom="true">Monatsbericht</MudText>
+
+@if (_months is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_months.Count == 0)
+{
+    <MudPaper Class="pa-4" Elevation="0" Outlined="true">
+        <MudText>Noch kein abgeschlossener Monat mit Buchungen.</MudText>
+    </MudPaper>
+}
+else
+{
+    var index = _months.IndexOf(_month);
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-3">
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="Vormonat" Disabled="@(index >= _months.Count - 1)"
+                       OnClick="() => Go(_months[index + 1])" />
+        <MudText Typo="Typo.subtitle1" Style="min-width: 9.5em; text-align: center">@_month.ToString("MMMM yyyy", Format.German)</MudText>
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="Nächster Monat" Disabled="@(index <= 0)"
+                       OnClick="() => Go(_months[index - 1])" />
+    </MudStack>
+
+    <MudPaper Class="pa-4 mb-4" Elevation="0" Outlined="true">
+        @if (_report?.Summary is { } summary)
+        {
+            <MudText Typo="Typo.h6" GutterBottom="true">@_report.Headline</MudText>
+            @foreach (var paragraph in summary.Split("\n\n"))
+            {
+                <MudText Typo="Typo.body1" Class="mb-2">@paragraph</MudText>
+            }
+        }
+        else if (_report is not null)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                @(Writer.IsConfigured ? "Der Text konnte nicht geschrieben werden; unten die Zahlen." : "Ohne Claude-API-Schlüssel gibt es nur die Zahlen.")
+            </MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Für diesen Monat gibt es noch keinen Bericht.</MudText>
+        }
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-2">
+            @if (_report is not null)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    Erstellt @TimeZoneInfo.ConvertTime(_report.CreatedAt, Time.LocalTimeZone).ToString("g", Format.German)
+                </MudText>
+            }
+            <MudSpacer />
+            @if (_report is null || Writer.IsConfigured)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="_writing" OnClick="Write"
+                           StartIcon="@(_report is null ? Icons.Material.Outlined.Summarize : Icons.Material.Outlined.Refresh)">
+                    @(_writing ? "Wird geschrieben …" : _report is null ? "Bericht erstellen" : "Neu schreiben")
+                </MudButton>
+            }
+        </MudStack>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_error</MudAlert>
+        }
+    </MudPaper>
+
+    @if (_facts is { } f)
+    {
+        <div class="fm-viz">
+            <MudGrid Spacing="3">
+                <MudItem xs="6" md="3"><Tile Label="Einnahmen" Value="@Format.Money(f.Current.Income)" Delta="@Delta(f.Current.Income, f.Previous.Income)" /></MudItem>
+                <MudItem xs="6" md="3"><Tile Label="Ausgaben" Value="@Format.Money(-f.Current.Expenses)" Delta="@Delta(-f.Current.Expenses, -f.Previous.Expenses)" /></MudItem>
+                <MudItem xs="6" md="3"><Tile Label="Saldo" Value="@Format.SignedMoney(f.Current.Net)" Delta="@Delta(f.Current.Net, f.Previous.Net)" /></MudItem>
+                <MudItem xs="6" md="3"><Tile Label="Sparquote" Value="@(f.SavingsRate is { } rate ? rate.ToString("P0", Format.German) : "–")" Delta="vom Einkommen übrig" /></MudItem>
+            </MudGrid>
+        </div>
+
+        <MudGrid Spacing="3" Class="mt-1">
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%"><SpendingBars Spending="f.Categories" Month="_month" /></MudPaper>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-4 fm-viz" Elevation="0" Outlined="true" Style="height: 100%">
+                    <p class="fm-viz-title mb-2">Wohin das meiste Geld ging</p>
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <tbody>
+                            @foreach (var t in f.TopExpenses)
+                            {
+                                <tr>
+                                    <td><a href="@($"/transactions?q={Uri.EscapeDataString(t.Name)}")">@t.Name</a>
+                                        <div class="mud-text-secondary" style="font-size: .75rem">@(t.Count == 1 ? "1 Buchung" : $"{t.Count} Buchungen")@(t.Category is { } c ? " · " + c : "")</div></td>
+                                    <td class="fm-figure" style="text-align: right">@Format.Money(t.Amount)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-4 fm-viz" Elevation="0" Outlined="true" Style="height: 100%">
+                    <p class="fm-viz-title mb-2">Größte Einzelausgaben</p>
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <tbody>
+                            @foreach (var l in f.LargestExpenses)
+                            {
+                                <tr>
+                                    <td>@l.Name
+                                        <div class="mud-text-secondary" style="font-size: .75rem">@l.Date.ToString("d. MMMM", Format.German)@(l.Category is { } c ? " · " + c : "")</div></td>
+                                    <td class="fm-figure" style="text-align: right">@Format.Money(l.Amount)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-4 fm-viz" Elevation="0" Outlined="true" Style="height: 100%">
+                    <p class="fm-viz-title mb-2">Preiserhöhungen</p>
+                    @if (f.PriceIncreases.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Keine festen Zahlungen sind teurer geworden.</MudText>
+                    }
+                    else
+                    {
+                        <MudSimpleTable Dense="true" Elevation="0">
+                            <tbody>
+                                @foreach (var p in f.PriceIncreases)
+                                {
+                                    <tr>
+                                        <td>@p.Name</td>
+                                        <td class="fm-figure" style="text-align: right">@Format.Money(p.Before) → @Format.Money(p.Now)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    }
+}
+
+@code {
+    /// <summary>yyyy-MM; the latest month that is over without one.</summary>
+    [Parameter] public string? MonthParameter { get; set; }
+
+    private List<DateOnly>? _months;
+    private DateOnly _month;
+    private MonthlyReport? _report;
+    private ReportFacts? _facts;
+    private bool _writing;
+    private string? _error;
+
+    protected override void OnInitialized() => Service.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _months ??= await Service.GetMonthsAsync();
+        _month = DateOnly.TryParseExact(MonthParameter, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var m)
+                 && _months.Contains(m) ? m : _months.FirstOrDefault();
+        _error = null;
+        await LoadAsync();
+    }
+
+    /// <summary>Keeps only the answer for the month shown now: quick clicks may finish out of order.</summary>
+    private async Task LoadAsync()
+    {
+        if (_months is not { Count: > 0 }) return;
+        var month = _month;
+        var report = await Service.GetAsync(month);
+        var facts = await Queries.GetFactsAsync(month);
+        if (month != _month) return;
+        (_report, _facts) = (report, facts);
+    }
+
+    private void Go(DateOnly month) => Navigation.NavigateTo(ReportService.Url(month));
+
+    private async Task Write()
+    {
+        _writing = true;
+        _error = null;
+        try
+        {
+            var month = _month;
+            var report = await Service.RewriteAsync(month);
+            if (report is null) _error = "Claude konnte den Bericht gerade nicht schreiben. Bitte später noch einmal versuchen.";
+            else if (month == _month) _report = report;
+        }
+        finally
+        {
+            _writing = false;
+        }
+    }
+
+    private string Delta(decimal current, decimal previous)
+    {
+        var name = _month.AddMonths(-1).ToString("MMMM", Format.German);
+        var diff = current - previous;
+        return diff == 0 ? $"wie im {name}" : $"{(diff > 0 ? "↑" : "↓")} {Format.Money(Math.Abs(diff))} ggü. {name}";
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Service.Changed -= OnChanged;
+}

@@ -213,6 +213,33 @@ namespace FinanceManager.Web.Data.Migrations
                     b.ToTable("category_rules", (string)null);
                 });
 
+            modelBuilder.Entity("FinanceManager.Web.Data.MonthlyReport", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Headline")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("Month")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Summary")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Month")
+                        .IsUnique();
+
+                    b.ToTable("monthly_reports", (string)null);
+                });
+
             modelBuilder.Entity("FinanceManager.Web.Data.Notification", b =>
                 {
                     b.Property<int>("Id")

@@ -10,7 +10,7 @@
         </CardHeaderAvatar>
         <CardHeaderContent>
             <MudText Typo="Typo.h6">Warnungen</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary">Nach jedem Abruf, für neue Buchungen</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Als Push-Nachricht</MudText>
         </CardHeaderContent>
     </MudCardHeader>
     <MudCardContent>
@@ -35,6 +35,7 @@
         (AlertKind.Duplicate, "Doppelte Abbuchungen", "Gleicher Betrag ab 20 € an dieselbe Gegenpartei innerhalb von drei Tagen, außer wenn das dort öfter so vorkommt (Tagestickets)"),
         (AlertKind.Budget, "Budgets", "Bei 80 % und bei Überschreitung, einmal im Monat je Kategorie"),
         (AlertKind.PriceIncrease, "Preiserhöhungen", "Wenn ein Abo oder eine feste Zahlung teurer wird"),
+        (AlertKind.MonthlyReport, "Monatsbericht", "Anfang des Monats, wenn der Rückblick auf den Vormonat fertig ist"),
     ];
 
     private HashSet<AlertKind> _enabled = [];

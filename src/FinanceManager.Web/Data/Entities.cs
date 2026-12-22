@@ -263,3 +263,21 @@ public sealed class AppSetting
     public required string Key { get; set; }
     public required string Value { get; set; }
 }
+
+/// <summary>The look back on a month: written once the month's bookings are in (see
+/// <see cref="Notifications.ReportService"/>). The figures are worked out when shown; only the text is kept.</summary>
+public sealed class MonthlyReport
+{
+    public int Id { get; set; }
+
+    /// <summary>First day of the month.</summary>
+    public DateOnly Month { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>One sentence for the push; null without Claude.</summary>
+    public string? Headline { get; set; }
+
+    /// <summary>Claude's summary, paragraphs separated by blank lines; null without Claude.</summary>
+    public string? Summary { get; set; }
+}

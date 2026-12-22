@@ -12,6 +12,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppSetting> Settings => Set<AppSetting>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<CategoryRule> CategoryRules => Set<CategoryRule>();
+    public DbSet<MonthlyReport> Reports => Set<MonthlyReport>();
 
     /// <summary>Unicode-aware lower case in queries (see <see cref="SqliteFunctions"/>).</summary>
     [DbFunction(SqliteFunctions.Lower, IsBuiltIn = false)]
@@ -78,6 +79,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("category_rules");
             e.HasIndex(r => new { r.Counterparty, r.Incoming }).IsUnique();
             e.HasOne(r => r.Category).WithMany().OnDelete(DeleteBehavior.Cascade);
+        });
+        model.Entity<MonthlyReport>(e =>
+        {
+            e.ToTable("monthly_reports");
+            e.HasIndex(r => r.Month).IsUnique();
+            e.Property(r => r.Headline).HasMaxLength(300);
         });
         model.Entity<AppSetting>(e =>
         {

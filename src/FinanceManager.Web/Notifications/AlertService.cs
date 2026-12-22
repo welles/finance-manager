@@ -19,6 +19,9 @@ public enum AlertKind
 
     /// <summary>The same amount debited twice by the same counterparty within a few days.</summary>
     Duplicate,
+
+    /// <summary>The report on the past month is ready (see <see cref="ReportService"/>).</summary>
+    MonthlyReport,
 }
 
 /// <summary>Watches the bookings and sends a push for what deserves a look. Runs after every sync (once the new bookings
@@ -117,19 +120,7 @@ public sealed class AlertService(
     {
         public string? Key => CounterpartyKey.For(Name, Iban);
         /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
-        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : Readable(Name!)) : "Unbekannt";
-
-        /// <summary>The name without the trailing words with digits ("REWE SAGT DANKE 4711" becomes "REWE SAGT DANKE",
-        /// "Check24 Vergleichsportal" stays): what bookings under the key have in common, so the link finds them all.</summary>
-        private static string Readable(string name)
-        {
-            // Trailing words with digits removed, the spacing of the rest kept (a search must find the stored text).
-            var trimmed = name.Trim();
-            // Unambiguous and without backtracking: a crafted name must not stall the sync worker.
-            var cut = System.Text.RegularExpressions.Regex.Replace(trimmed, @"(\s+[^\s\d]*\d\S*)+$", "",
-                System.Text.RegularExpressions.RegexOptions.NonBacktracking);
-            return cut.Length >= 2 ? cut : trimmed;
-        }
+        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : CounterpartyKey.Readable(Name!)) : "Unbekannt";
     }
 
     private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
