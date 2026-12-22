@@ -105,6 +105,12 @@ public sealed class ReportService(
         return WriteAsync(month, allowWithoutText: !writer.IsConfigured, complete: month < LastMonth, ct);
     }
 
+    private async Task<DateOnly?> GetStartDateAsync(CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.GetStartDateAsync(ct);
+    }
+
     private async Task<MonthlyReport?> WriteAsync(DateOnly month, bool allowWithoutText, bool complete, CancellationToken ct)
     {
         // The worker and the page may write the same month at once.
@@ -112,7 +118,7 @@ public sealed class ReportService(
         try
         {
             // Before the figures are read: a start date changed while Claude writes makes the text outdated.
-            var started = time.GetUtcNow();
+            var start = await GetStartDateAsync(ct);
             ReportText? text = null;
             if (writer.IsConfigured)
             {
@@ -134,12 +140,12 @@ public sealed class ReportService(
                 report = new MonthlyReport { Month = month };
                 db.Reports.Add(report);
             }
-            // An older text that stays keeps its time.
-            if (text is not null || report.Summary is null) report.CreatedAt = started;
+            report.CreatedAt = time.GetUtcNow();
             if (complete) report.Complete = true;
             // Without a new text (Claude failed or is not set up) the text there is stays; the figures are worked out when shown.
             if (text is not null)
             {
+                report.StartDate = start;
                 report.Headline = text.Headline;
                 report.Summary = string.Join("\n\n", text.Paragraphs);
             }

@@ -42,7 +42,7 @@ else
         @if (_report?.Summary is not null && _outdated)
         {
             <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                Der Text stammt von vor der letzten Änderung des Startdatums und passt nicht mehr zu den Zahlen.
+                Der Text wurde mit einem anderen Startdatum geschrieben und passt nicht zu den Zahlen.
             </MudText>
         }
         else if (_report?.Summary is { } summary)
@@ -170,7 +170,7 @@ else
     private MonthlyReport? _report;
     private ReportFacts? _facts;
 
-    /// <summary>Written before the start date was changed: its text may tell of bookings no longer shown.</summary>
+    /// <summary>Written with another start date: its text may tell of bookings no longer shown.</summary>
     private bool _outdated;
     private bool _writing;
     private string? _error;
@@ -197,9 +197,9 @@ else
         var month = _month;
         var report = await Service.GetAsync(month);
         var facts = await Queries.GetFactsAsync(month);
-        var changedAt = await StartDates.GetChangedAtAsync();
+        var start = await StartDates.GetAsync();
         if (month != _month) return;
-        (_report, _facts, _outdated) = (report, facts, report?.CreatedAt < changedAt);
+        (_report, _facts, _outdated) = (report, facts, report?.Fits(start) == false);
     }
 
     private void Go(DateOnly month) => Navigation.NavigateTo(ReportService.Url(month));
