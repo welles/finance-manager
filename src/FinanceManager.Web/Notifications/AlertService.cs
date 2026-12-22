@@ -49,6 +49,9 @@ public sealed class AlertService(
     /// tickets), not a double debit. A monthly payment that comes twice is never a habit.</summary>
     internal const int HabitCount = 2;
 
+    /// <summary>Groups of that amount there, reported or not, from which on it is a habit anyway.</summary>
+    internal const int ReportedHabitCount = 3;
+
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
 
     public async Task CheckAsync(CancellationToken ct = default)
@@ -142,9 +145,10 @@ public sealed class AlertService(
             // A habit (the same day ticket again and again) is no double debit: that amount came there in groups of a
             // few days before, groups nobody was warned about. A merchant that double-charged before (and was
             // reported) is no habit.
-            var habitGroups = Groups(all.Where(o => o.BookingDate < chainFrom))
-                .Count(g => g.Count >= 2 && !reported.Contains($"duplicate:{g.Min(o => o.Id)}"));
-            if (habitGroups >= HabitCount) continue;
+            var earlierGroups = Groups(all.Where(o => o.BookingDate < chainFrom)).Where(g => g.Count >= 2).ToList();
+            var unreported = earlierGroups.Count(g => !reported.Contains($"duplicate:{g.Min(o => o.Id)}"));
+            // A habit that began while alerts were on was reported each time: from enough groups on it is one anyway.
+            if (unreported >= HabitCount || earlierGroups.Count >= ReportedHabitCount) continue;
             // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group), recent ones
             // only: one alert per group, keyed by its first booking, with the real count.
             var candidates = all.Where(o => o.BookingDate >= chainFrom).ToList();

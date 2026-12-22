@@ -88,6 +88,8 @@
     private async Task Search(string? value)
     {
         _search = value;
+        // Typed by hand: the same alert link opened again applies its search again.
+        _appliedQuery = null;
         await Reload();
     }
 
