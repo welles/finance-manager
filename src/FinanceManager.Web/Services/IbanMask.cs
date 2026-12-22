@@ -26,8 +26,13 @@ public static partial class IbanMask
         return sb.ToString();
     }
 
-    /// <summary>The text was an IBAN and nothing else (apart from separators).</summary>
-    public static bool IsOnlyIban(string text) => Mask(text).Trim() == Placeholder;
+    /// <summary>The text was an IBAN and nothing else (apart from separators), or only shaped like one: as a name that
+    /// tells nothing either.</summary>
+    public static bool IsOnlyIban(string text) =>
+        Mask(text).Trim() == Placeholder || IbanShaped().IsMatch(TransferDetector.Normalize(text));
+
+    [GeneratedRegex("^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9]{11,30}$")]
+    private static partial Regex IbanShaped();
 
     /// <summary>Where the IBAN at the start of the candidate ends (the candidate may run into the next word, which
     /// stays); null when it is none.</summary>
@@ -66,8 +71,9 @@ public static partial class IbanMask
         return remainder;
     }
 
-    /// <summary>Country code in capitals and two digits, then 11 to 30 letters or digits with at most one separator
-    /// between them. No word boundary before: "IBANDE89..." or "ZahlungDE89..." count too.</summary>
-    [GeneratedRegex(@"\G[A-Z]{2}[0-9]{2}(?:[ \u00A0\-\r\n]?[A-Za-z0-9]){11,30}")]
+    /// <summary>Country code (any case) and two digits, then 11 to 30 letters or digits with up to three separators
+    /// (spaces, hyphens, dots, slashes, line breaks) between them. No word boundary before: "IBANDE89..." or "ZahlungDE89..."
+    /// count too.</summary>
+    [GeneratedRegex(@"\G[A-Za-z]{2}[0-9]{2}(?:[ \u00A0\-./\r\n]{0,3}[A-Za-z0-9]){11,30}")]
     private static partial Regex Candidate();
 }
