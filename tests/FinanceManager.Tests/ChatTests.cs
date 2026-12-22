@@ -65,7 +65,7 @@ public sealed class ChatTests : IAsyncDisposable
             conversation.Turns.Select(t => t.GetType()));
         using var json = JsonDocument.Parse(seen!);
         Assert.Equal(1, json.RootElement.GetProperty("matches").GetInt32());
-        Assert.Equal(-42.5m, json.RootElement.GetProperty("sum").GetDecimal());
+        Assert.Equal(-42.5m, json.RootElement.GetProperty("sum_booked").GetDecimal());
         var booking = json.RootElement.GetProperty("bookings")[0];
         Assert.Equal(("2026-06-10", "REWE SAGT DANKE 4711", "Kartenzahlung", "Lebensmittel", "Girokonto"),
             (booking.GetProperty("date").GetString(), booking.GetProperty("counterparty").GetString(), booking.GetProperty("purpose").GetString(),
@@ -107,6 +107,9 @@ public sealed class ChatTests : IAsyncDisposable
     [InlineData("an DE89 3704 0044\n0532 0130 00 danke", "an [IBAN] danke")]
     [InlineData("Rechnung RE2024 DE02120300000000202051", "Rechnung RE2024 [IBAN]")]
     [InlineData("Max Mustermann DE02 1203 0000 0000 2020 51", "Max Mustermann [IBAN]")]
+    [InlineData("an de89370400440532013000", "an [IBAN]")]
+    [InlineData("DE89 3704 0044\r\n0532 0130 00", "[IBAN]")]
+    [InlineData("DE89 3704 0044  0532.0130/00 danke", "[IBAN] danke")]
     // Check digits wrong: an order number, not an IBAN.
     [InlineData("Bestellung DE12345678901234567890", "Bestellung DE12345678901234567890")]
     public void Ibans_in_text_are_masked_wherever_they_stand(string text, string masked) =>
@@ -126,6 +129,39 @@ public sealed class ChatTests : IAsyncDisposable
         // Beyond what a number holds: an error for Claude, not a failed question.
         await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { min_amount = 1e20 }), default));
         await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { max_amount = 1e40 }), default));
+    }
+
+    [Fact]
+    public async Task Pending_bookings_are_marked_and_left_out_of_sums()
+    {
+        await Seed();
+        await Add("REWE", -40_00, "2026-06-10", "Lebensmittel");
+        await Add("REWE", -15_00, "2026-06-14", null, pending: true);
+
+        var search = Parse(await Tools.RunAsync("search_transactions", Input(new { query = "rewe" }), default));
+        var summary = Parse(await Tools.RunAsync("summarize", Input(new { from = "2026-06-01", to = "2026-06-30", group_by = "category" }), default));
+
+        Assert.Equal((2, -40m, 1), (search.GetProperty("matches").GetInt32(), search.GetProperty("sum_booked").GetDecimal(),
+            search.GetProperty("pending_matches").GetInt32()));
+        Assert.True(search.GetProperty("bookings")[0].GetProperty("pending").GetBoolean());
+        Assert.Equal(40m, summary.GetProperty("expenses").GetDecimal());
+    }
+
+    [Fact]
+    public async Task An_empty_reply_is_rolled_back_and_account_names_are_masked()
+    {
+        await Seed();
+        await using (var db = _server.Db())
+            await db.Accounts.Where(a => a.Id == _giro.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.DisplayName, "Giro DE89370400440532013000"));
+        _model.Steps.Enqueue(_ => new ModelReply(" ", []));
+        var conversation = new ChatConversation();
+
+        await Assert.ThrowsAsync<ChatAnswerException>(() => Chat.AskAsync(conversation, "Hallo"));
+
+        Assert.Empty(conversation.Turns);
+        var accounts = await Tools.RunAsync("list_accounts", Input(new { }), default);
+        Assert.Contains("Giro [IBAN]", accounts);
+        Assert.DoesNotContain("DE89", accounts);
     }
     [Fact]
     public async Task Summaries_leave_transfers_out_and_group_as_asked()
@@ -210,7 +246,11 @@ public sealed class ChatTests : IAsyncDisposable
     public async Task Too_many_rounds_end_with_an_answer_of_our_own()
     {
         await Seed();
-        for (var i = 0; i < ChatService.MaxRounds; i++) _model.Steps.Enqueue(_ => FakeChatModel.Call("list_categories", new { }, $"t{i}"));
+        for (var i = 0; i < ChatService.MaxRounds; i++)
+        {
+            var id = $"t{i}";
+            _model.Steps.Enqueue(_ => FakeChatModel.Call("list_categories", new { }, id));
+        }
         var conversation = new ChatConversation();
 
         var answer = await Chat.AskAsync(conversation, "Frage");
@@ -267,7 +307,7 @@ public sealed class ChatTests : IAsyncDisposable
     }
 
     private async Task Add(string? counterparty, long amountMinor, string date, string? category, string? iban = null,
-        string? purpose = null, Account? transferTo = null)
+        string? purpose = null, Account? transferTo = null, bool pending = false)
     {
         await using var db = _server.Db();
         int? categoryId = category is null ? null : (await db.Categories.SingleAsync(c => c.Name == category)).Id;
@@ -276,7 +316,7 @@ public sealed class ChatTests : IAsyncDisposable
         {
             AccountId = _giro.Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = amountMinor, BookingDate = DateOnly.Parse(date),
             CounterpartyName = counterparty, CounterpartyIban = iban, RemittanceInformation = purpose, ImportedAt = now, UpdatedAt = now,
-            TransferAccountId = transferTo?.Id, CategoryId = categoryId,
+            TransferAccountId = transferTo?.Id, CategoryId = categoryId, Status = pending ? TransactionStatus.Pending : TransactionStatus.Booked,
             CategorySource = categoryId is null ? CategorySource.None : CategorySource.User,
         });
         await db.SaveChangesAsync();

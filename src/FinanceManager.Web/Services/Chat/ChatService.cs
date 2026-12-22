@@ -56,7 +56,13 @@ public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatS
             {
                 var reply = await model.NextAsync(conversation, ChatTools.Definitions, ct);
                 conversation.Turns.Add(new AssistantTurn(reply));
-                if (reply.ToolCalls.Count == 0) return reply.Text;
+                if (reply.ToolCalls.Count == 0)
+                {
+                    // Nothing to show, and a turn without text or tool call would break the next request: rolled back.
+                    if (string.IsNullOrWhiteSpace(reply.Text))
+                        throw new ChatAnswerException("Claude hat keine Antwort gegeben. Frag gern noch einmal.");
+                    return reply.Text;
+                }
 
                 var results = new List<ToolResult>();
                 foreach (var call in reply.ToolCalls)

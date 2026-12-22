@@ -32,7 +32,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
     [
         new("search_transactions",
             "Search the bookings, newest first. All filters are optional and combine. Returns the matching bookings (up to " +
-            "limit), how many matched in total and their sum. Amounts are euros, negative for money going out.",
+            "limit), how many matched in total and the sum of the booked ones (pending card payments are marked and " +
+            "counted apart). Amounts are euros, negative for money going out.",
             new Dictionary<string, JsonElement>
             {
                 ["query"] = Schema(new { type = "string", description = "Text in the counterparty or purpose, case-insensitive" }),
@@ -48,7 +49,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
             []),
         new("summarize",
             "Totals of income and expenses in a period, grouped by category, counterparty or month. Transfers between own " +
-            "accounts are left out. Expenses are positive numbers here.",
+            "accounts are left out. Only booked bookings, no pending ones. Expenses are positive numbers here.",
             new Dictionary<string, JsonElement>
             {
                 ["from"] = Schema(new { type = "string", description = "First booking date, yyyy-MM-dd" }),
@@ -101,8 +102,10 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         var limit = Math.Clamp(Int(input, "limit") ?? DefaultLimit, 1, MaxLimit);
 
         var count = await query.CountAsync(ct);
-        var sum = await query.SumAsync(t => t.AmountMinor, ct);
-        var accounts = await db.Accounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Label, ct);
+        // The sum over booked ones, as everywhere else in the app; pending ones are counted apart.
+        var sum = await query.Where(t => t.Status == TransactionStatus.Booked).SumAsync(t => t.AmountMinor, ct);
+        var pending = await query.CountAsync(t => t.Status == TransactionStatus.Pending, ct);
+        var accounts = await db.Accounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => IbanMask.Mask(a.Label), ct);
         var rows = await query.OrderByDescending(t => t.BookingDate).ThenByDescending(t => t.Id).Take(limit)
             .Select(t => new
             {
@@ -113,7 +116,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         return JsonSerializer.Serialize(new
         {
             matches = count,
-            sum = sum / 100m,
+            sum_booked = sum / 100m,
+            pending_matches = pending > 0 ? pending : (int?)null,
             shown = rows.Count,
             bookings = rows.Select(r => new
             {
@@ -134,7 +138,9 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         if (Date(input, "from") is null || Date(input, "to") is null) throw new ArgumentException("from and to are required.");
         var groupBy = String(input, "group_by") ?? throw new ArgumentException("group_by is required.");
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // Booked only, like the dashboard's figures, the report and the alerts.
         var rows = await (await FilterAsync(db, input, includeTransfers: false, ct))
+            .Where(t => t.Status == TransactionStatus.Booked)
             .Select(t => new { t.BookingDate, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, Category = t.Category!.Name })
             .ToListAsync(ct);
 
@@ -177,7 +183,7 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         var accounts = await db.Accounts.AsNoTracking().OrderBy(a => a.Id).ToListAsync(ct);
         return JsonSerializer.Serialize(accounts.Select(a => new
         {
-            name = a.Label,
+            name = IbanMask.Mask(a.Label),
             kind = a.Kind switch { AccountKind.Pocket => "Pocket", AccountKind.Savings => "Tagesgeld", _ => "Girokonto" },
             balance = a.Balance,
             currency = a.Currency,
