@@ -355,6 +355,64 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_daily_payment_of_the_same_amount_is_a_habit()
+    {
+        await Seed();
+        for (var day = new DateOnly(2026, 3, 2); day <= new DateOnly(2026, 6, 12); day = day.AddDays(1))
+        {
+            if (day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+            await Add("Verkehrsbetriebe", 22_00, day.ToString("yyyy-MM-dd"), day >= new DateOnly(2026, 6, 11) ? Now : LongAgo);
+        }
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task A_group_is_reported_once_while_the_days_go_by()
+    {
+        await Seed();
+        // One chain imported together; as the days go by its first booking leaves the recent days.
+        foreach (var d in new[] { "2026-05-29", "2026-06-01", "2026-06-04" }) await Add("Shop", 49_99, d, Now);
+        await Alerts.CheckAsync();
+        _server.Time.Advance(TimeSpan.FromDays(1));
+        await Alerts.CheckAsync();
+        _server.Time.Advance(TimeSpan.FromDays(1));
+        await Alerts.CheckAsync();
+        _server.Time.Advance(TimeSpan.FromDays(1));
+        await Alerts.CheckAsync();
+
+        Assert.Single(await Notifications());
+    }
+
+    [Fact]
+    public async Task Purchases_through_a_payment_service_are_not_compared_with_each_other()
+    {
+        await Seed();
+        foreach (var (d, a) in new[] { ("2026-03-02", 12_00L), ("2026-04-02", 15_00L), ("2026-05-02", 20_00L) }) await Add("PayPal Europe", a, d, LongAgo);
+        await Add("PayPal Europe", 120_00, "2026-06-12", Now);
+        await Add("Klarna", 900_00, "2026-06-13", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
+    public async Task An_iban_stored_with_spaces_is_found_by_the_alert_link()
+    {
+        await Seed();
+        await Add(null, 600_00, "2026-06-14", Now, iban: "DE89 3704 0044 0532 0130 00");
+        await Alerts.CheckAsync();
+
+        var url = Assert.Single(await Notifications()).Url!;
+        var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync(url));
+
+        Assert.Contains("-600,00 €", html);
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();
