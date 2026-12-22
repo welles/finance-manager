@@ -36,6 +36,10 @@ builder.Services.AddSingleton<FinanceManager.Web.Services.RecurringPayments>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.ReviewService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.DashboardQueries>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.CounterpartyQueries>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Pictures.IPictureModel, FinanceManager.Web.Services.Pictures.ClaudePictureModel>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Pictures.PictureService>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Pictures.PicturePainter>();
+builder.Services.AddHostedService<FinanceManager.Web.Services.Pictures.PictureWorker>();
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection(SyncOptions.Section));
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService<SyncWorker>();
@@ -80,6 +84,7 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Ap
     await db.Database.MigrateAsync();
 }
 await app.Services.GetRequiredService<FinanceManager.Web.Services.CategoryService>().SeedAsync();
+await app.Services.GetRequiredService<FinanceManager.Web.Services.Pictures.PictureService>().ReloadAsync();
 // Transfers of transactions stored before their detection existed (or before an account changed) are linked at once.
 try
 {
@@ -101,6 +106,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapBankEndpoints();
 app.MapPushEndpoints();
+FinanceManager.Web.Services.Pictures.PictureEndpoints.MapPictures(app);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();

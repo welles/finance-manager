@@ -57,7 +57,7 @@ else
                 {
                     <MudListItem T="string" @key="c.Id">
                         <a class="fm-transaction" href="@($"counterparties/{c.Id}")">
-                            <CounterpartyIcon IsPerson="c.IsPerson" />
+                            <CounterpartyIcon Name="@c.Name" IsPerson="c.IsPerson" />
                             <div class="fm-transaction-text">
                                 <MudText Typo="Typo.body1" Class="fm-ellipsis">@c.Name</MudText>
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">

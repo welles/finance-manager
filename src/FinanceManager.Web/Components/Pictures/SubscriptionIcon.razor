@@ -1,0 +1,17 @@
+@using FinanceManager.Web.Services
+@inherits PictureComponent
+
+<div class="fm-direction fm-direction-none" aria-hidden="true">
+    @if (Book.For(Payment) is var (kind, subject) && Book.Find(kind, subject) is { } picture)
+    {
+        <img src="@picture.Url" alt="" />
+    }
+    else
+    {
+        <MudIcon Icon="@Icons.Material.Outlined.EventRepeat" Size="Size.Small" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RecurringPayment Payment { get; set; } = null!;
+}

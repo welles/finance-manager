@@ -68,11 +68,11 @@ else
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">@Example(item.Latest, item.Ids.Count)</MudText>
             </div>
             <MudSelect T="int?" Value="chosen" ValueChanged="v => _chosen[item.Latest.Id] = v" Variant="Variant.Outlined" Margin="Margin.Dense"
-                       Label="@(item.Latest.CategoryId is null ? "Claude fand keine passende" : "Kategorie")" AnchorOrigin="Origin.BottomCenter">
+                       Label="@(item.Latest.CategoryId is null ? "Claude fand keine passende" : "Kategorie")" AnchorOrigin="Origin.BottomCenter" TransformOrigin="Origin.TopCenter">
                 <MudSelectItem T="int?" Value="null">Keine</MudSelectItem>
                 @foreach (var category in _categories)
                 {
-                    <MudSelectItem T="int?" Value="category.Id">@category.Name</MudSelectItem>
+                    <MudSelectItem T="int?" Value="category.Id"><CategoryLabel Name="@category.Name" /></MudSelectItem>
                 }
             </MudSelect>
             <div class="d-flex flex-wrap gap-2">

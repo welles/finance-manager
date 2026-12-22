@@ -18,10 +18,7 @@ else
                 <MudListItem T="string">
                     <div class="@(Editable(t) ? "fm-transaction fm-clickable" : "fm-transaction")" @attributes="ButtonAttributes(t)"
                          @onclick="() => Edit(t)" @onkeydown="e => KeyDown(e, t)">
-                        @{ var (kind, icon, label) = Direction(t); }
-                        <div class="@($"fm-direction {kind}")" role="img" aria-label="@label" title="@label">
-                            <MudIcon Icon="@icon" Size="Size.Small" />
-                        </div>
+                        <BookingMark Transaction="t" />
                         <div class="fm-transaction-text">
                             @if (t.TransferAccount is { } other)
                             {
@@ -91,12 +88,6 @@ else
             new DialogParameters<CategoryDialog> { { x => x.Transaction, t } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
     }
-
-    /// <summary>The mark in front of a booking: class, icon and its name for tooltips and screen readers.</summary>
-    private static (string Class, string Icon, string Label) Direction(Transaction t) =>
-        t.TransferAccountId is not null ? ("fm-direction-transfer", Icons.Material.Filled.SwapHoriz, "Umbuchung")
-        : t.AmountMinor > 0 ? ("fm-direction-in", Icons.Material.Filled.SouthWest, "Einnahme")
-        : ("fm-direction-out", Icons.Material.Filled.NorthEast, "Ausgabe");
 
     private static string AmountClass(Transaction t) =>
         t.TransferAccountId is not null ? "fm-amount fm-amount-transfer" : t.AmountMinor > 0 ? "fm-amount fm-amount-in" : "fm-amount";

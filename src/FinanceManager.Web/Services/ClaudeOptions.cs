@@ -18,6 +18,12 @@ public sealed class ClaudeOptions
     /// <summary>The chat looks things up with tools and weighs figures.</summary>
     public string ChatEffort { get; set; } = "medium";
 
+    /// <summary>Drawing a pictogram.</summary>
+    public string PictureEffort { get; set; } = "medium";
+
+    /// <summary>Drawings a day, also failed ones: the history fills up over some days at a known cost.</summary>
+    public int PicturesPerDay { get; set; } = 50;
+
     /// <summary>Bookings per request.</summary>
     public int BatchSize { get; set; } = 40;
 

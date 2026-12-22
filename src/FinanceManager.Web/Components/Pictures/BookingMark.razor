@@ -1,0 +1,34 @@
+@using FinanceManager.Web.Data
+@inherits PictureComponent
+
+@* In front of a booking: its picture (or a person's initials) with the direction as a badge, else the direction alone. *@
+@{
+    var (kind, icon, label) = Transaction.TransferAccountId is not null ? ("fm-direction-transfer", Icons.Material.Filled.SwapHoriz, "Umbuchung")
+        : Transaction.AmountMinor > 0 ? ("fm-direction-in", Icons.Material.Filled.SouthWest, "Einnahme")
+        : ("fm-direction-out", Icons.Material.Filled.NorthEast, "Ausgabe");
+    var transfer = Transaction.TransferAccountId is not null;
+    var picture = !transfer && Book.For(Transaction) is var (k, subject) ? Book.Find(k, subject) : null;
+    var initials = !transfer && picture is null && Transaction.Counterparty is { IsPerson: true } person ? CounterpartyIcon.Initials(person.Name) : "";
+}
+<div class="@($"fm-direction {kind}")" role="img" aria-label="@label" title="@label">
+    @if (picture is not null)
+    {
+        <img src="@picture.Url" alt="" />
+    }
+    else if (initials.Length > 0)
+    {
+        <span class="fm-initials">@initials</span>
+    }
+    @if (picture is not null || initials.Length > 0)
+    {
+        <span class="fm-badge"><MudIcon Icon="@icon" /></span>
+    }
+    else
+    {
+        <MudIcon Icon="@icon" Size="Size.Small" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Transaction Transaction { get; set; } = null!;
+}
