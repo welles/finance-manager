@@ -59,8 +59,10 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
+            // The IBAN too: counterparties without a name (and links from alerts about them) are found by it.
             query = query.Where(t => AppDbContext.Lower(t.CounterpartyName)!.Contains(text)
-                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text));
+                || AppDbContext.Lower(t.RemittanceInformation)!.Contains(text)
+                || AppDbContext.Lower(t.CounterpartyIban)!.Contains(text));
         }
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }

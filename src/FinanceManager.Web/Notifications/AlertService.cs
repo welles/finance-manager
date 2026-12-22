@@ -108,7 +108,10 @@ public sealed class AlertService(
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Ungewöhnliche Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, bisher höchstens {Money(most)}.", Search(d.Label), ct);
             }
-            else if (d.Minor >= LargeNewMinor && !paidBefore.Contains(d.Key!))
+            // No earlier payment at all: neither in the loaded history (also beyond the year, e.g. 370 days before)
+            // nor before it.
+            else if (d.Minor >= LargeNewMinor && !paidBefore.Contains(d.Key!)
+                && !byKey[d.Key!].Any(h => h.Id != d.Id && h.BookingDate < d.BookingDate))
             {
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Große Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, zum ersten Mal an diese Gegenpartei.", Search(d.Label), ct);
@@ -120,11 +123,18 @@ public sealed class AlertService(
     {
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
-            // All debits of that amount to that counterparty from that account within the window: one alert for the
-            // group (keyed by its first booking), with the real count.
-            var same = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
-                    && Math.Abs(o.BookingDate.DayNumber - d.BookingDate.DayNumber) <= DuplicateWindowDays)
-                .OrderBy(o => o.BookingDate).ThenBy(o => o.Id).ToList();
+            // All debits of that amount to that counterparty from that account chained within the window (day 1, 3
+            // and 6 are one group): one alert per group, keyed by its first booking, with the real count.
+            var candidates = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
+            var same = new List<Debit> { d };
+            for (var grown = true; grown;)
+            {
+                var add = candidates.Where(o => !same.Contains(o)
+                    && same.Any(s => Math.Abs(o.BookingDate.DayNumber - s.BookingDate.DayNumber) <= DuplicateWindowDays)).ToList();
+                same.AddRange(add);
+                grown = add.Count > 0;
+            }
+            same = same.OrderBy(o => o.BookingDate).ThenBy(o => o.Id).ToList();
             if (same.Count < 2) continue;
             var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
             var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
