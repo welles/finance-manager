@@ -132,7 +132,7 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
         var wanted = (await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ThenBy(c => c.Name).ToListAsync(ct))
             .Select(c => new Wanted(PictureKind.Category, c.Name, c.Description)).ToList();
         var bookings = await Bookings(db, await db.GetStartDateAsync(ct))
-            .GroupBy(t => new { t.Counterparty!.Name, t.Counterparty.IsPerson, Category = t.Category!.Name, t.DisplayPurpose })
+            .GroupBy(t => new { t.Counterparty!.Name, IsPerson = t.Counterparty != null && t.Counterparty.IsPerson, Category = t.Category!.Name, t.DisplayPurpose })
             .Select(g => new { g.Key.Name, g.Key.IsPerson, g.Key.Category, g.Key.DisplayPurpose, Count = g.Count() }).ToListAsync(ct);
         wanted.AddRange(bookings.Where(b => b.Name is not null && !b.IsPerson).GroupBy(b => b.Name).OrderByDescending(g => g.Sum(b => b.Count)).ThenBy(g => g.Key)
             .Select(g => new Wanted(PictureKind.Counterparty, g.Key,
