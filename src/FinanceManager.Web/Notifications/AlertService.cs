@@ -109,7 +109,7 @@ public sealed class AlertService(
         }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, settled, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, ct);
-        if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(fresh, fresh.Min(d => d.BookingDate), ct);
+        if (enabled.Contains(AlertKind.PriceIncrease) && fresh.Count > 0) await PricesAsync(debits, fresh, fresh.Min(d => d.BookingDate), ct);
     }
 
     private sealed record Debit(int Id, int AccountId, long Minor, DateOnly BookingDate, DateTimeOffset ImportedAt, string? Name, string? Iban,
@@ -277,15 +277,19 @@ public sealed class AlertService(
         return groups;
     }
 
-    private async Task PricesAsync(List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
+    private async Task PricesAsync(List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
     {
-        var freshKeys = fresh.Select(d => d.Key).ToHashSet();
+        var freshIds = fresh.Select(d => d.Id).ToHashSet();
         foreach (var p in (await recurring.FindAsync(ct)).Where(p => p.Increased && p.LastDate >= recentFrom))
         {
-            // Only when the new price came with this sync. Keyed by the new amount: the following payments at the same
-            // price are the same increase.
-            if (p.Counterparty is null || !freshKeys.Contains(p.Counterparty)) continue;
-            await notifications.NotifyAsync($"price:{p.Counterparty}:{(long)(p.LastAmount * 100)}", "Preiserhöhung",
+            if (p.Counterparty is null) continue;
+            // Only when the first payment at the new price came with this sync: a later payment at that price, or another
+            // payment to the same counterparty, is no news. Keyed by the new amount as well.
+            var minor = (long)Math.Round(p.LastAmount * 100);
+            var first = debits.Where(d => d.Key == p.Counterparty && d.Minor == minor)
+                .OrderBy(d => d.BookingDate).ThenBy(d => d.Id).FirstOrDefault();
+            if (first is null || !freshIds.Contains(first.Id)) continue;
+            await notifications.NotifyAsync($"price:{p.Counterparty}:{minor}", "Preiserhöhung",
                 $"{p.Label} kostet jetzt {Format.Money(p.LastAmount)} statt {Format.Money(p.PreviousAmount!.Value)}.", "/recurring", ct);
         }
     }

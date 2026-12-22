@@ -134,6 +134,20 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_price_increase_that_came_with_an_earlier_sync_is_not_reported()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05" }) await Add("Netflix", 12_99, d, LongAgo);
+        // The new price came before alerts were looked at (or while they were off); now only the next payment arrives.
+        await Add("Netflix", 13_99, "2026-05-05", LongAgo);
+        await Add("Netflix", 13_99, "2026-06-05", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Empty(await Notifications());
+    }
+
+    [Fact]
     public async Task A_price_increase_is_found_also_for_counterparties_known_only_by_iban()
     {
         await Seed();
