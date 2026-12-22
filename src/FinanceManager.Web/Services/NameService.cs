@@ -107,6 +107,110 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         categories.NotifyChanged();
     }
 
+    /// <summary>The user's name for a counterparty, for all its bookings. Another one of that name is joined with it.</summary>
+    /// <returns>The counterparty it is now; null when it was gone.</returns>
+    public Task<int?> RenameCounterpartyAsync(int id, string name, bool isPerson, CancellationToken ct = default) =>
+        ChangeAsync<int?>(async db =>
+        {
+            if (Cut(name, MaxName) is not { } title || await db.Counterparties.SingleOrDefaultAsync(c => c.Id == id, ct) is not { } counterparty) return null;
+            var lower = title.ToLowerInvariant();
+            if (await db.Counterparties.FirstOrDefaultAsync(c => c.Id != id && AppDbContext.Lower(c.Name) == lower, ct) is { } other)
+            {
+                await JoinAsync(db, counterparty, other, ct);
+                counterparty = other;
+            }
+            else if (counterparty.Name != title) await KeepAsync(db, counterparty, counterparty.Id, ct);
+            (counterparty.Name, counterparty.IsPerson) = (title, isPerson);
+            await db.SaveChangesAsync(ct);
+            return counterparty.Id;
+        }, ct);
+
+    /// <summary>Both are the same: everything of the first goes by the second, now and in future.</summary>
+    /// <returns>False when one of them was gone.</returns>
+    public Task<bool> MergeAsync(int id, int intoId, CancellationToken ct = default) =>
+        ChangeAsync(async db =>
+        {
+            var both = await db.Counterparties.Where(c => c.Id == id || c.Id == intoId).ToListAsync(ct);
+            if (both.Count != 2) return false;
+            await JoinAsync(db, both.Single(c => c.Id == id), both.Single(c => c.Id == intoId), ct);
+            return true;
+        }, ct);
+
+    /// <summary>One spelling of a counterparty is somebody else: its bookings go by another name, future ones too (not
+    /// behind payment services).</summary>
+    /// <returns>The counterparty they have now; null when there was nothing to change.</returns>
+    public Task<int?> SeparateAsync(int id, string key, string name, CancellationToken ct = default) =>
+        ChangeAsync<int?>(async db =>
+        {
+            if (Cut(name, MaxName) is not { } title || await db.Counterparties.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct) is not { } from) return null;
+            var ids = (await db.Transactions.AsNoTracking().Where(t => t.CounterpartyId == id)
+                    .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct))
+                .Where(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban) == key).Select(t => t.Id).ToList();
+            if (ids.Count == 0) return null;
+            var counterparty = await GetOrAddAsync(db, title, from.IsPerson, ct);
+            if (counterparty.Id == id) return null;
+            var service = await IsServiceAsync(db, key, ct);
+            if (!service)
+            {
+                var alias = await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
+                if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
+                (alias.CounterpartyId, alias.ByUser) = (counterparty.Id, true);
+                await db.SaveChangesAsync(ct);
+            }
+            await db.Transactions.Where(t => ids.Contains(t.Id)).ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, counterparty.Id)
+                .SetProperty(t => t.NamingUnsure, false).SetProperty(t => t.NameByUser, t => t.NameByUser || service), ct);
+            return counterparty.Id;
+        }, ct);
+
+    private async Task<T> ChangeAsync<T>(Func<AppDbContext, Task<T>> change, CancellationToken ct)
+    {
+        T result;
+        await WriteLock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            // All or nothing: the steps are several statements.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            result = await change(db);
+            await RemoveUnusedAsync(db, ct);
+            await transaction.CommitAsync(ct);
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+        categories.NotifyChanged();
+        return result;
+    }
+
+    private static async Task JoinAsync(AppDbContext db, Counterparty from, Counterparty into, CancellationToken ct)
+    {
+        await KeepAsync(db, from, into.Id, ct);
+        await db.Transactions.Where(t => t.CounterpartyId == from.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, into.Id), ct);
+        db.Counterparties.Remove(from);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The spellings of <paramref name="from"/> are the user's now, for <paramref name="intoId"/>, and so is its
+    /// present name: Claude may answer it again.</summary>
+    private static async Task KeepAsync(AppDbContext db, Counterparty from, int intoId, CancellationToken ct)
+    {
+        await db.CounterpartyAliases.Where(a => a.CounterpartyId == from.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.CounterpartyId, intoId).SetProperty(a => a.ByUser, true), ct);
+        if (CounterpartyKey.For(from.Name, null) is not { } key || !CounterpartyKey.SuggestRule(key) || await db.CounterpartyAliases.AnyAsync(a => a.Key == key, ct)) return;
+        db.CounterpartyAliases.Add(new CounterpartyAlias { Key = key, CounterpartyId = intoId, ByUser = true });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The counterparty the user renamed or joined, if <paramref name="name"/> is its former name; null if not.</summary>
+    internal static async Task<Counterparty?> FormerAsync(AppDbContext db, string? name, CancellationToken ct)
+    {
+        if (name is null || CounterpartyKey.For(name, null) is not { } key) return null;
+        var lower = name.ToLowerInvariant();
+        if (await db.Counterparties.AnyAsync(c => AppDbContext.Lower(c.Name) == lower, ct)) return null;
+        return await db.CounterpartyAliases.AsNoTracking().Where(a => a.Key == key && a.ByUser).Select(a => a.Counterparty).SingleOrDefaultAsync(ct);
+    }
+
     /// <summary>Removes counterparties nothing goes by any more; call with <see cref="WriteLock"/>.</summary>
     internal static Task RemoveUnusedAsync(AppDbContext db, CancellationToken ct) =>
         db.Counterparties.Where(c => !db.Transactions.Any(x => x.CounterpartyId == c.Id)

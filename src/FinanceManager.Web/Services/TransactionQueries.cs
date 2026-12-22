@@ -51,11 +51,12 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
     /// <summary>Newest first; <paramref name="search"/> matches counterparty and purpose, as shown and as the bank wrote them.</summary>
     /// <param name="categoryId">A category, or <see cref="WithoutCategory"/> for bookings without one (transfers aside).</param>
     public async Task<IReadOnlyList<Transaction>> SearchAsync(string? search, int skip, int take, int? accountId = null,
-        int? categoryId = null, CancellationToken ct = default)
+        int? categoryId = null, int? counterpartyId = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var query = Latest(db, await db.GetStartDateAsync(ct));
         if (accountId is { } id) query = query.Where(t => t.AccountId == id);
+        if (counterpartyId is { } counterparty) query = query.Where(t => t.CounterpartyId == counterparty && t.TransferAccountId == null);
         if (categoryId == WithoutCategory) query = query.Where(t => t.CategoryId == null && t.TransferAccountId == null);
         else if (categoryId is { } category) query = query.Where(t => t.CategoryId == category && t.TransferAccountId == null);
         if (!string.IsNullOrWhiteSpace(search))

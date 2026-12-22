@@ -179,7 +179,7 @@ public sealed class Counterparty
 {
     public int Id { get; set; }
     public required string Name { get; set; }
-    /// <summary>A private person, no company: for the list of counterparties to come.</summary>
+    /// <summary>A private person, no company: shown with another icon, and a filter of the list.</summary>
     public bool IsPerson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }

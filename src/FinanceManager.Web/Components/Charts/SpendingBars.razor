@@ -4,11 +4,11 @@
 @* Ranked horizontal bars, largest first, one hue: compare the categories of one month. *@
 <div class="fm-viz">
     <p class="fm-viz-title">Ausgaben nach Kategorie</p>
-    <p class="fm-viz-sub">@Month.ToString("MMMM yyyy", Format.German), Erstattungen abgezogen</p>
+    <p class="fm-viz-sub">@(Month is { } month ? month.ToString("MMMM yyyy", Format.German) : "Insgesamt"), Erstattungen abgezogen</p>
     @{ var shown = Spending.Where(s => s.Amount > 0).ToList(); }
     @if (shown.Count == 0)
     {
-        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">Keine Ausgaben in diesem Monat.</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">@(Month is null ? "Keine Ausgaben." : "Keine Ausgaben in diesem Monat.")</MudText>
     }
     else
     {
@@ -17,7 +17,7 @@
             @foreach (var s in shown)
             {
                 <div class="fm-row" tabindex="0"
-                     data-tip="@($"{Format.Money(s.Amount)}\n{s.Name}\n{(s.Average is { } avg ? $"Ø der Monate davor: {Format.Money(avg)}" : "Noch kein Vergleich mit Vormonaten")}")">
+                     data-tip="@($"{Format.Money(s.Amount)}\n{s.Name}\n{Compared(s)}")">
                     <span class="fm-row-name">@s.Name</span>
                     <div class="fm-row-bar"><div class="fm-bar" style="width: @ChartMath.Pct(s.Amount / max * 100)"></div></div>
                     <span class="fm-row-figure">@Format.Money(s.Amount)</span>
@@ -27,11 +27,11 @@
         <details>
             <summary>Als Tabelle</summary>
             <table>
-                <thead><tr><th>Kategorie</th><th>Ausgaben</th><th>Ø Monate davor</th></tr></thead>
+                <thead><tr><th>Kategorie</th><th>Ausgaben</th>@if (Month is not null) {<th>Ø Monate davor</th>}</tr></thead>
                 <tbody>
                     @foreach (var s in shown)
                     {
-                        <tr><td>@s.Name</td><td>@Format.Money(s.Amount)</td><td>@(s.Average is { } avg ? Format.Money(avg) : "–")</td></tr>
+                        <tr><td>@s.Name</td><td>@Format.Money(s.Amount)</td>@if (Month is not null) {<td>@(s.Average is { } avg ? Format.Money(avg) : "–")</td>}</tr>
                     }
                 </tbody>
             </table>
@@ -41,5 +41,9 @@
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<CategorySpending> Spending { get; set; } = [];
-    [Parameter] public DateOnly Month { get; set; }
+    /// <summary>Null for the whole time, which has nothing to compare with.</summary>
+    [Parameter] public DateOnly? Month { get; set; }
+
+    private string Compared(CategorySpending s) => Month is null ? ""
+        : s.Average is { } avg ? $"Ø der Monate davor: {Format.Money(avg)}" : "Noch kein Vergleich mit Vormonaten";
 }

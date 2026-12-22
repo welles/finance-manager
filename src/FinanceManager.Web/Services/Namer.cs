@@ -158,6 +158,8 @@ public sealed class Namer(
         // Corrected while Claude was asked: its answer must not even leave a counterparty behind.
         if (!await Open(db).AnyAsync(t => t.Id == id, ct)) return;
         var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
+        // Renamed or joined with another by the user: Claude's name for it leads there.
+        var former = await NameService.FormerAsync(db, NameService.Cut(answer.Name, NameService.MaxName), ct);
         // Behind a payment service or a general text ("Kartenzahlung") every booking may be another merchant: such a
         // spelling is tied to none. Told by Claude, or by a sure answer that contradicts what was learnt; not by a
         // guess, and never against the user.
@@ -165,7 +167,7 @@ public sealed class Namer(
         {
             var learnt = alias?.CounterpartyId is { } learntId
                 ? await db.Counterparties.Where(c => c.Id == learntId).Select(c => c.Name).SingleOrDefaultAsync(ct) : null;
-            var contradicts = learnt is not null && CounterpartyKey.For(learnt, null) is { } learntKey && IsOther(answer.Name, learntKey);
+            var contradicts = learnt is not null && CounterpartyKey.For(learnt, null) is { } learntKey && IsOther(former?.Name ?? answer.Name, learntKey);
             if (IsOther(answer.Name, key) && (contradicts || (answer.ViaService && learnt is null)))
             {
                 if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key });
@@ -185,7 +187,7 @@ public sealed class Namer(
         var unsure = !answer.Sure && counterparty is null;
         if (counterparty is null && NameService.Cut(answer.Name, NameService.MaxName) is { } name)
         {
-            counterparty = (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
+            counterparty = former?.Id ?? (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
             // A guess is not learnt: the next booking may tell more.
             if (key is not null && answer is { Sure: true, ViaService: false } && !await NameService.IsServiceAsync(db, key, ct))
             {

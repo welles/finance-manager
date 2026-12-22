@@ -4,7 +4,7 @@
 @* Two series (income, expenses) as grouped columns from one baseline: legend plus tooltip per month. *@
 <div class="fm-viz">
     <p class="fm-viz-title">Einnahmen und Ausgaben</p>
-    <p class="fm-viz-sub">Je Monat, ohne Umbuchungen. Antippen wählt den Monat.</p>
+    <p class="fm-viz-sub">Je Monat, ohne Umbuchungen.@(OnSelect.HasDelegate ? " Antippen wählt den Monat." : "")</p>
     <div class="fm-viz-legend">
         <span><i class="fm-viz-swatch" style="background: var(--series-1)"></i>Einnahmen</span>
         <span><i class="fm-viz-swatch" style="background: var(--series-2)"></i>Ausgaben</span>
@@ -26,7 +26,7 @@
             @foreach (var (m, i) in Months.Select((m, i) => (m, i)))
             {
                 var month = m.Month;
-                <button type="button" class="@(m.Month == Selected ? "fm-col-group fm-selected" : "fm-col-group")" aria-pressed="@(m.Month == Selected ? "true" : "false")"
+                <button type="button" class="@(m.Month == Selected ? "fm-col-group fm-selected" : "fm-col-group")" aria-pressed="@(!OnSelect.HasDelegate ? null : m.Month == Selected ? "true" : "false")"
                         aria-label="@Tip(m).Replace("\n", ", ").Replace("#1 ", "").Replace("#2 ", "")" data-tip="@Tip(m)"
                         @onclick="() => OnSelect.InvokeAsync(month)">
                     <div class="fm-col fm-in" style="height: @ChartMath.Pct(m.Income / hi * 100)"></div>

@@ -1,0 +1,250 @@
+@page "/counterparties/{Id:int}"
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Data
+@using FinanceManager.Web.Services
+@inject CounterpartyQueries Queries
+@inject TransactionQueries Transactions
+@inject NameService Names
+@inject CategoryService Categories
+@inject AccountService Accounts
+@inject SyncService Sync
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>@(_detail?.Figures.Name ?? "Empfänger & Sender") · Finanzen</PageTitle>
+
+<MudButton Href="counterparties" StartIcon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" Class="mb-2">Empfänger & Sender</MudButton>
+
+@if (!_loaded)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_detail is not { } d)
+{
+    <MudText Class="mud-text-secondary">Hierzu gibt es keine Buchungen (mehr).</MudText>
+}
+else
+{
+    <div class="fm-transaction mb-2">
+        <CounterpartyIcon IsPerson="d.Figures.IsPerson" />
+        <MudText Typo="Typo.h5" HtmlTag="h1" Style="min-width: 0; overflow-wrap: anywhere">@d.Figures.Name</MudText>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mb-4">
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit" Disabled="_busy" OnClick="Rename">Umbenennen</MudButton>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MergeType" Disabled="_busy" OnClick="Merge">Zusammenlegen</MudButton>
+    </div>
+
+    <div class="fm-viz">
+        <MudGrid Spacing="3">
+            @if (d.Figures.Expenses != 0)
+            {
+                <MudItem xs="6" md="3">
+                    <Tile Label="Ausgaben" Value="@Format.Money(-d.Figures.Expenses)" Delta="@(d.MonthlyExpenses is { } m ? $"Ø {Format.Money(-m)} im Monat" : null)" />
+                </MudItem>
+            }
+            @if (d.Figures.Income != 0)
+            {
+                <MudItem xs="6" md="3"><Tile Label="Einnahmen" Value="@Format.Money(d.Figures.Income)" /></MudItem>
+            }
+            <MudItem xs="6" md="3"><Tile Label="Buchungen" Value="@d.Figures.Count.ToString(Format.German)" Delta="@($"Ø {Format.Money(Math.Abs(d.BookingAverage))} {(d.Figures.Expenses != 0 ? "je Zahlung" : "je Eingang")}")" /></MudItem>
+            <MudItem xs="6" md="3"><Tile Label="Zuletzt" Value="@d.Figures.Last.ToString("dd.MM.yyyy", Format.German)" Delta="@(d.First == d.Figures.Last ? null : $"Zuerst {d.First.ToString("dd.MM.yyyy", Format.German)}")" /></MudItem>
+        </MudGrid>
+    </div>
+
+    <MudGrid Spacing="3" Class="mt-1">
+        <MudItem xs="12" md="@(d.Spending.Count > 0 ? 7 : 12)">
+            <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%"><MonthsChart Months="d.Months" /></MudPaper>
+        </MudItem>
+        @if (d.Spending.Count > 0)
+        {
+            <MudItem xs="12" md="5">
+                <MudPaper Class="pa-4" Elevation="0" Outlined="true" Style="height: 100%"><SpendingBars Spending="d.Spending" /></MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+
+    @if (d.Recurring.Count > 0)
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Regelmäßige Zahlungen</MudText>
+        <MudPaper Elevation="0" Outlined="true">
+            <MudList T="string" Dense="true" ReadOnly="true" Padding="false">
+                @foreach (var p in d.Recurring)
+                {
+                    <MudListItem T="string">
+                        <div class="fm-transaction">
+                            <div class="fm-transaction-text">
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@Format.Interval(p.Interval) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)</MudText>
+                            </div>
+                            <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(p.LastAmount)</MudText>
+                        </div>
+                    </MudListItem>
+                }
+            </MudList>
+        </MudPaper>
+    }
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">So steht es bei der Bank</MudText>
+    <MudPaper Elevation="0" Outlined="true">
+        <MudList T="string" Dense="true" ReadOnly="true" Padding="false">
+            @foreach (var s in d.Spellings)
+            {
+                <MudListItem T="string">
+                    <div class="fm-transaction">
+                        <div class="fm-transaction-text">
+                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@(s.Name ?? (s.Iban is { Length: > 0 } iban ? Format.Iban(iban) : "Ohne Namen"))</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
+                                @(s.Count == 1 ? "1 Buchung" : $"{s.Count} Buchungen") · zuletzt @s.Last.ToString("d. MMM yyyy", Format.German)
+                            </MudText>
+                        </div>
+                        @if (d.Spellings.Count > 1 && s.Key is not null)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => Separate(s)">Trennen</MudButton>
+                        }
+                    </div>
+                </MudListItem>
+            }
+        </MudList>
+    </MudPaper>
+    @if (d.Ibans.Count > 0)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2" HtmlTag="p">IBAN: @string.Join(", ", d.Ibans.Select(Format.Iban))</MudText>
+    }
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Buchungen</MudText>
+    <MudPaper Elevation="0" Outlined="true">
+        <TransactionList Transactions="_transactions" />
+    </MudPaper>
+    @if (_hasMore)
+    {
+        <div class="d-flex justify-center mt-3">
+            <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="LoadMore">Mehr laden</MudButton>
+        </div>
+    }
+}
+
+@code {
+    private const int PageSize = 50;
+
+    [Parameter] public int Id { get; set; }
+
+    private static readonly DialogOptions Options = new() { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true };
+
+    private CounterpartyDetail? _detail;
+    private IReadOnlyList<Transaction> _transactions = [];
+    private int _take = PageSize;
+    private bool _hasMore;
+    private bool _loaded;
+    private bool _busy;
+    private int _shownId;
+
+    protected override void OnInitialized()
+    {
+        Categories.Changed += OnChanged;
+        Accounts.Changed += OnChanged;
+        Sync.Completed += OnChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_shownId == Id) return;
+        (_shownId, _take, _loaded) = (Id, PageSize, false);
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        var id = Id;
+        var detail = await Queries.GetAsync(id);
+        var page = await Transactions.SearchAsync(null, 0, _take + 1, counterpartyId: id);
+        // Another one was opened meanwhile.
+        if (id != Id) return;
+        (_detail, _transactions, _hasMore, _loaded) = (detail, page.Take(_take).ToList(), page.Count > _take, true);
+    }
+
+    private async Task LoadMore()
+    {
+        _take += PageSize;
+        await Load();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await Load();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy with a sync, which reports when it is done: the old figures until then.
+        }
+        StateHasChanged();
+    });
+
+    private async Task<List<CounterpartyFigures>> Others() => (await Queries.ListAsync()).Items.Where(c => c.Id != Id).ToList();
+
+    private async Task Rename()
+    {
+        if (_detail is not { } d) return;
+        var id = Id;
+        var dialog = await Dialogs.ShowAsync<CounterpartyDialog>("Umbenennen",
+            new DialogParameters<CounterpartyDialog> { { x => x.Counterparty, d.Figures }, { x => x.Others, await Others() } }, Options);
+        if (await dialog.Result is not { Canceled: false, Data: (string name, bool isPerson) }) return;
+        await Run(async () => await Names.RenameCounterpartyAsync(id, name, isPerson), "Gespeichert");
+    }
+
+    private async Task Merge()
+    {
+        if (_detail is not { } d) return;
+        var id = Id;
+        var dialog = await Dialogs.ShowAsync<MergeDialog>("Zusammenlegen",
+            new DialogParameters<MergeDialog> { { x => x.Counterparty, d.Figures }, { x => x.Others, await Others() } }, Options);
+        if (await dialog.Result is not { Canceled: false, Data: int into }) return;
+        await Run(async () => await Names.MergeAsync(id, into) ? into : null, "Zusammengelegt");
+    }
+
+    private async Task Separate(CounterpartySpelling spelling)
+    {
+        if (_detail is not { } d || spelling.Key is not { } key) return;
+        var id = Id;
+        var dialog = await Dialogs.ShowAsync<SeparateDialog>("Trennen",
+            new DialogParameters<SeparateDialog> { { x => x.Spelling, spelling }, { x => x.Current, d.Figures.Name } }, Options);
+        if (await dialog.Result is not { Canceled: false, Data: string name }) return;
+        // Stays here, with what is left.
+        await Run(async () => await Names.SeparateAsync(id, key, name) is null ? null : id, $"Läuft jetzt unter „{name}“");
+    }
+
+    /// <param name="change">Returns the counterparty to show then; null when there was nothing to change any more.</param>
+    private async Task Run(Func<Task<int?>> change, string done)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            if (await change() is not { } id) Snackbar.Add("Das hat sich inzwischen geändert. Bitte noch einmal ansehen.", Severity.Warning);
+            else
+            {
+                Snackbar.Add(done, Severity.Success);
+                // In place of the one that is gone, so that "back" does not lead there.
+                if (id != Id) Navigation.NavigateTo($"counterparties/{id}", replace: true);
+            }
+        }
+        catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Snackbar.Add("Gerade nicht möglich. Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        Categories.Changed -= OnChanged;
+        Accounts.Changed -= OnChanged;
+        Sync.Completed -= OnChanged;
+    }
+}

@@ -1,0 +1,28 @@
+@using FinanceManager.Web.Services
+
+@* A spelling that is somebody else. *@
+<MudDialog>
+    <DialogContent>
+        <MudTextField @bind-Value="_name" Label="Wer ist das?" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxName"
+                      Immediate="true" AutoFocus="true" Error="Same" ErrorText="Das ist der jetzige Name."
+                      HelperText="@(Spelling.GoesForAll ? "Gilt für alle Buchungen mit dieser Schreibweise, auch künftige." : "Gilt nur für die bisherigen Buchungen: Dahinter stehen verschiedene Händler.")" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Abbrechen</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="Same || string.IsNullOrWhiteSpace(_name)"
+                   OnClick="() => Dialog.Close(DialogResult.Ok(_name!.Trim()))">Trennen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
+    [Parameter, EditorRequired] public CounterpartySpelling Spelling { get; set; } = null!;
+    [Parameter, EditorRequired] public string Current { get; set; } = "";
+
+    private string? _name;
+
+    private bool Same => string.Equals(_name?.Trim(), Current, StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized() =>
+        _name = string.Equals(Spelling.Name, Current, StringComparison.OrdinalIgnoreCase) ? null : Spelling.Name;
+}
