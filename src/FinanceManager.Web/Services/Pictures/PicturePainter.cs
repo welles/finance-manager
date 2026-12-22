@@ -161,6 +161,9 @@ public sealed class PicturePainter(IDbContextFactory<AppDbContext> dbFactory, IP
             .Where(t => !asked.Contains((PictureService.Subject(t.DisplayPurpose!), PictureService.Subject(t.Name ?? ""))))
             .Take(options.Value.MaxPerRun).Select((t, i) => new MotifItem(i, t.DisplayPurpose!, t.Name, t.IsPerson)).ToList();
         if (open.Count == 0) return;
+        // After a run without an answer others go first: the ones that failed must not hold up the rest for good.
+        var skip = _motifFailures * MaxFailures % open.Count;
+        open = [.. open.Skip(skip), .. open.Take(skip)];
         var batches = new Stack<MotifItem[]>(open.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
         var failed = new List<MotifItem>();
         var answered = false;
