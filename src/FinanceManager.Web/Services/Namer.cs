@@ -191,6 +191,12 @@ public sealed class Namer(
             {
                 db.CounterpartyAliases.Add(new CounterpartyAlias { Key = key, CounterpartyId = counterparty.Value });
                 await db.SaveChangesAsync(ct);
+                // Earlier guesses for the spelling are settled by this.
+                var guesses = (await db.Transactions.AsNoTracking().Where(t => t.NamingUnsure && !t.NameByUser)
+                        .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct))
+                    .Where(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban) == key).Select(t => t.Id).ToList();
+                await db.Transactions.Where(t => guesses.Contains(t.Id)).ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.CounterpartyId, counterparty).SetProperty(t => t.NamingUnsure, false), ct);
             }
         }
         var purpose = NameService.Cut(answer.Purpose, NameService.MaxPurpose);

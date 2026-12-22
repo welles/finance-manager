@@ -123,13 +123,16 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
     }
 
     /// <summary>The user's answer for bookings Claude was not sure about; those decided meanwhile stay as they are.</summary>
-    public async Task AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, CancellationToken ct = default)
+    /// <returns>The bookings that were still open.</returns>
+    public async Task<List<int>> AnswerAsync(IReadOnlyCollection<int> transactionIds, int? categoryId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await db.Transactions.Where(t => transactionIds.Contains(t.Id)
-                && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear))
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, categoryId).SetProperty(t => t.CategorySource, CategorySource.User), ct);
+        var open = db.Transactions.Where(t => transactionIds.Contains(t.Id)
+            && (t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear));
+        var answered = await open.Select(t => t.Id).ToListAsync(ct);
+        await open.ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, categoryId).SetProperty(t => t.CategorySource, CategorySource.User), ct);
         Changed?.Invoke();
+        return answered;
     }
 
     public async Task<List<CategoryRule>> GetRulesAsync(CancellationToken ct = default)
