@@ -212,6 +212,9 @@ public sealed class FormerName
 
     public int CounterpartyId { get; set; }
     public Counterparty Counterparty { get; set; } = null!;
+
+    /// <summary>The name of another one that was joined with it, not one it had itself.</summary>
+    public bool Joined { get; set; }
 }
 
 /// <summary>What a recurring payment is for ("Claude-Abo"). The payments themselves are found anew each time (see

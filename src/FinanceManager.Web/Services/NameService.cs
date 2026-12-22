@@ -121,9 +121,9 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
             }
             else if (counterparty.Name.ToLowerInvariant() != lower)
             {
-                // Back to a former name: the one in between was a mistake, which leaves no trace.
-                var back = await db.FormerNames.AnyAsync(f => f.CounterpartyId == id && f.Name == lower, ct);
-                if (!back) await KeepAsync(db, counterparty, counterparty.Id, ct);
+                // Back to a name it had itself: the one in between was a mistake and is not kept.
+                var back = await db.FormerNames.AnyAsync(f => f.CounterpartyId == id && f.Name == lower && !f.Joined, ct);
+                await KeepAsync(db, counterparty, id, keepName: !back, ct);
                 await db.FormerNames.Where(f => f.Name == lower).ExecuteDeleteAsync(ct);
             }
             (counterparty.Name, counterparty.IsPerson) = (title, isPerson);
@@ -191,7 +191,7 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
 
     private static async Task JoinAsync(AppDbContext db, Counterparty from, Counterparty into, CancellationToken ct)
     {
-        await KeepAsync(db, from, into.Id, ct);
+        await KeepAsync(db, from, into.Id, keepName: true, ct);
         await db.Transactions.Where(t => t.CounterpartyId == from.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, into.Id), ct);
         db.Counterparties.Remove(from);
         await db.SaveChangesAsync(ct);
@@ -199,14 +199,19 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
 
     /// <summary>The spellings of <paramref name="from"/> are the user's now, for <paramref name="intoId"/>, and its present
     /// name leads there: Claude may answer it again.</summary>
-    private static async Task KeepAsync(AppDbContext db, Counterparty from, int intoId, CancellationToken ct)
+    /// <param name="keepName">False for a present name that was a mistake.</param>
+    private static async Task KeepAsync(AppDbContext db, Counterparty from, int intoId, bool keepName, CancellationToken ct)
     {
+        var joined = from.Id != intoId;
         await db.CounterpartyAliases.Where(a => a.CounterpartyId == from.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.CounterpartyId, intoId).SetProperty(a => a.ByUser, true), ct);
-        await db.FormerNames.Where(f => f.CounterpartyId == from.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.CounterpartyId, intoId), ct);
+        if (joined)
+            await db.FormerNames.Where(f => f.CounterpartyId == from.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(f => f.CounterpartyId, intoId).SetProperty(f => f.Joined, true), ct);
+        if (!keepName) return;
         var name = from.Name.ToLowerInvariant();
         await db.FormerNames.Where(f => f.Name == name).ExecuteDeleteAsync(ct);
-        db.FormerNames.Add(new FormerName { Name = name, CounterpartyId = intoId });
+        db.FormerNames.Add(new FormerName { Name = name, CounterpartyId = intoId, Joined = joined });
         await db.SaveChangesAsync(ct);
     }
 

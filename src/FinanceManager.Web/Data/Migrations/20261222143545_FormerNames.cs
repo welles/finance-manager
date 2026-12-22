@@ -17,7 +17,8 @@ namespace FinanceManager.Web.Data.Migrations
                     Id = table.Column<int>(type: "INTEGER", nullable: false)
                         .Annotation("Sqlite:Autoincrement", true),
                     Name = table.Column<string>(type: "TEXT", nullable: false),
-                    CounterpartyId = table.Column<int>(type: "INTEGER", nullable: false)
+                    CounterpartyId = table.Column<int>(type: "INTEGER", nullable: false),
+                    Joined = table.Column<bool>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {

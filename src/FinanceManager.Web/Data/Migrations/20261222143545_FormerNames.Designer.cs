@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace FinanceManager.Web.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261222143138_FormerNames")]
+    [Migration("20261222143545_FormerNames")]
     partial class FormerNames
     {
         /// <inheritdoc />
@@ -274,6 +274,9 @@ namespace FinanceManager.Web.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("CounterpartyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Joined")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
