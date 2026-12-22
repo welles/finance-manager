@@ -69,15 +69,15 @@ public sealed class Namer(
             .ToDictionaryAsync(a => a.Key, a => a.CounterpartyId, ct);
         if (aliases.Count == 0) return 0;
         var open = await db.Transactions.From(start).AsNoTracking()
-            .Where(t => t.CounterpartyId == null && t.TransferAccountId == null && !t.NameByUser)
+            .Where(t => (t.CounterpartyId == null || t.NamingUnsure) && t.TransferAccountId == null && !t.NameByUser) // a guess gives way
             .Select(t => new { t.Id, t.CounterpartyName, t.CounterpartyIban }).ToListAsync(ct);
         var changed = 0;
         foreach (var group in open.Select(t => (t.Id, Key: CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)))
                      .Where(t => t.Key is not null && aliases.ContainsKey(t.Key)).GroupBy(t => aliases[t.Key!], t => t.Id))
         {
             var ids = group.ToList();
-            changed += await db.Transactions.Where(t => ids.Contains(t.Id) && t.CounterpartyId == null && !t.NameByUser)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, group.Key), ct);
+            changed += await db.Transactions.Where(t => ids.Contains(t.Id) && (t.CounterpartyId == null || t.NamingUnsure) && !t.NameByUser)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, group.Key).SetProperty(t => t.NamingUnsure, false), ct);
         }
         return changed;
     }
