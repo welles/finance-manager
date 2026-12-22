@@ -100,7 +100,7 @@ else
                             @foreach (var t in f.TopExpenses)
                             {
                                 <tr>
-                                    <td><a href="@($"/transactions?q={Uri.EscapeDataString(t.Name)}")">@t.Name</a>
+                                    <td>@if (t.Searchable) { <a href="@($"/transactions?q={Uri.EscapeDataString(t.Name)}")">@t.Name</a> } else { @t.Name }
                                         <div class="mud-text-secondary" style="font-size: .75rem">@(t.Count == 1 ? "1 Buchung" : $"{t.Count} Buchungen")@(t.Category is { } c ? " · " + c : "")</div></td>
                                     <td class="fm-figure" style="text-align: right">@Format.Money(t.Amount)</td>
                                 </tr>

@@ -48,15 +48,17 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
     /// <summary>Amounts may vary this much around their median (electricity installments, price increases).</summary>
     private const decimal AmountTolerance = 0.25m;
 
-    public async Task<List<RecurringPayment>> FindAsync(CancellationToken ct = default)
+    /// <param name="asOf">Find them as they were at the end of that day (a report on a past month); today without.</param>
+    public async Task<List<RecurringPayment>> FindAsync(CancellationToken ct = default, DateOnly? asOf = null)
     {
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
+        var today = asOf ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), time.LocalTimeZone).DateTime);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // Three yearly payments reach back up to three years while the fourth is not yet due; a little more for late ones.
         var since = today.AddDays(-(3 * 365 + 45));
+        var until = asOf ?? DateOnly.MaxValue;
         // Only the columns the detection needs, not the raw JSON of every booking.
         var debits = await db.Transactions.AsNoTracking()
-            .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= since)
+            .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= since && t.BookingDate <= until)
             .Select(t => new Transaction
             {
                 Id = t.Id, ExternalId = t.ExternalId, Currency = t.Currency, AmountMinor = t.AmountMinor, BookingDate = t.BookingDate,
