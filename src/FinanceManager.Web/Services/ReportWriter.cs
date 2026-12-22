@@ -26,9 +26,9 @@ public sealed class ClaudeReportWriter(IOptions<ClaudeOptions> options, ILogger<
     private const string Instructions = """
         You write the monthly look back on the finances of a private person in Germany, in German, addressing them
         informally ("du"). You get the figures of one month as JSON: income and expenses (transfers between own
-        accounts are left out), the months before, spending per category with its average over the three months
-        before and its monthly budget, the counterparties that got or paid the most, the largest single expenses and
-        recurring payments that got more expensive. Amounts are euros.
+        accounts are left out), the months before it (oldest first, the last one is the previous month), spending per
+        category with its average over the three months before and its monthly budget, the counterparties that got or
+        paid the most, the largest single expenses and recurring payments that got more expensive. Amounts are euros.
 
         Write a headline: one sentence of at most 120 characters with the main point of the month, for a push
         notification. Then two to four short paragraphs: how the month went overall compared to the months before,
@@ -89,7 +89,6 @@ public sealed class ClaudeReportWriter(IOptions<ClaudeOptions> options, ILogger<
         return "Figures of " + f.Month.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("de-DE")) + ":\n" + JsonSerializer.Serialize(new
         {
             month = Month(f.Current),
-            previousMonth = Month(f.Previous),
             monthsBefore = f.MonthsBefore.Select(Month),
             savingsRate = f.SavingsRate,
             bookings = f.Bookings,

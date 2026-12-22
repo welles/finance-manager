@@ -87,10 +87,10 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .Select(b => new LargeExpense(Name(b.CounterpartyName, b.CounterpartyIban), -b.AmountMinor / 100m, b.BookingDate, b.Category))
             .ToList();
 
-        // As at the end of the month: the last price came in this month and is higher than before (later payments,
-        // already booked in the following month, do not hide it).
+        // As at the end of the month (later payments, already booked in the following month, do not hide it), and only
+        // where the new price started in this month: the next payments at that price are no news.
         var prices = (await recurring.FindAsync(ct, asOf: end.AddDays(-1)))
-            .Where(p => p.Increased && p.LastDate >= month && p.LastDate < end)
+            .Where(p => p.Increased && p.PriceSince >= month && p.PriceSince < end)
             .Select(p => new PriceChange(p.Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true ? "Überweisung ohne Namen" : p.Label,
                 p.PreviousAmount!.Value, p.LastAmount))
             .ToList();

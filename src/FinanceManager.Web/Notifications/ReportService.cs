@@ -41,16 +41,16 @@ public sealed class ReportService(
         if (today.Day < ReportDay) return;
         var month = LastMonth;
         var end = month.AddMonths(1);
-        var key = $"report:{month:yyyy-MM}";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-
-        // The month's bookings are in once a sync ran on the report day or later.
-        var reportDay = new DateOnly(today.Year, today.Month, ReportDay).ToDateTime(TimeOnly.MinValue);
-        var due = new DateTimeOffset(reportDay, time.LocalTimeZone.GetUtcOffset(reportDay));
         var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(r => r.Month == month, ct);
+        if (report is { Complete: true, Announced: true }) return;
+
         // Written by hand before the month's last bookings were in: written again with them.
-        if (report is null || report.CreatedAt < due)
+        if (report is not { Complete: true })
         {
+            // The month's bookings are in once a sync ran on the report day or later.
+            var reportDay = new DateOnly(today.Year, today.Month, ReportDay).ToDateTime(TimeOnly.MinValue);
+            var due = new DateTimeOffset(reportDay, time.LocalTimeZone.GetUtcOffset(reportDay));
             var synced = await db.Connections.AsNoTracking().Where(c => c.Status == ConnectionStatus.Active)
                 .AnyAsync(c => c.LastSyncAt >= due, ct);
             if (!synced) return;
@@ -59,16 +59,19 @@ public sealed class ReportService(
             if (classifier.IsConfigured && today.Day < GiveUpDay && await db.Transactions.AnyAsync(t => t.CategorySource == CategorySource.None
                     && t.TransferAccountId == null && t.Status == TransactionStatus.Booked && t.BookingDate >= month && t.BookingDate < end, ct))
                 return;
-            report = await WriteAsync(month, allowWithoutText: today.Day >= GiveUpDay, ct);
+            report = await WriteAsync(month, allowWithoutText: today.Day >= GiveUpDay, complete: true, ct);
             if (report is null) return;
         }
 
-        // By the message rather than the report: a push that did not go out (stopped, failed) goes out on the next run.
-        if (await db.Notifications.AnyAsync(n => n.Key == key, ct)) return;
-        if (!(await AlertSettings.GetAsync(db, ct)).Contains(AlertKind.MonthlyReport)) return;
-        var facts = await queries.GetFactsAsync(month, ct);
-        var body = report.Headline ?? $"Einnahmen {Format.Money(facts.Current.Income)}, Ausgaben {Format.Money(-facts.Current.Expenses)}.";
-        await notifications.NotifyAsync(key, $"Monatsbericht {month.ToString("MMMM", Culture)}", body, Url(month), ct);
+        // Once, when the complete report is there: with the push switched off it is not sent later either. Marked only
+        // after the push, so one that did not go out (stopped) follows on the next run.
+        if ((await AlertSettings.GetAsync(db, ct)).Contains(AlertKind.MonthlyReport))
+        {
+            var facts = await queries.GetFactsAsync(month, ct);
+            var body = report.Headline ?? $"Einnahmen {Format.Money(facts.Current.Income)}, Ausgaben {Format.Money(-facts.Current.Expenses)}.";
+            await notifications.NotifyAsync($"report:{month:yyyy-MM}", $"Monatsbericht {month.ToString("MMMM", Culture)}", body, Url(month), ct);
+        }
+        await db.Reports.Where(r => r.Month == month).ExecuteUpdateAsync(s => s.SetProperty(r => r.Announced, true), ct);
     }
 
     public static string Url(DateOnly month) => $"/reports/{month:yyyy-MM}";
@@ -96,10 +99,11 @@ public sealed class ReportService(
     {
         month = new DateOnly(month.Year, month.Month, 1);
         if (month > LastMonth) throw new ArgumentOutOfRangeException(nameof(month), "The month is not over yet.");
-        return WriteAsync(month, allowWithoutText: !writer.IsConfigured, ct);
+        // The month just past counts as complete only once the worker wrote it after the bookings were in.
+        return WriteAsync(month, allowWithoutText: !writer.IsConfigured, complete: month < LastMonth, ct);
     }
 
-    private async Task<MonthlyReport?> WriteAsync(DateOnly month, bool allowWithoutText, CancellationToken ct)
+    private async Task<MonthlyReport?> WriteAsync(DateOnly month, bool allowWithoutText, bool complete, CancellationToken ct)
     {
         // The worker and the page may write the same month at once.
         await _lock.WaitAsync(ct);
@@ -127,6 +131,7 @@ public sealed class ReportService(
                 db.Reports.Add(report);
             }
             report.CreatedAt = time.GetUtcNow();
+            if (complete) report.Complete = true;
             // Without a new text (Claude failed or is not set up) the text there is stays; the figures are worked out when shown.
             if (text is not null)
             {

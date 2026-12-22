@@ -32,8 +32,8 @@ public sealed class SyncWorker(
             var syncRequested = await CategorizeAsync(stoppingToken);
             // After sorting: budget alerts need the categories of the new bookings.
             await CheckAlertsAsync(stoppingToken);
-            // Also after sorting: the report sums up by category.
-            await WriteReportAsync(stoppingToken);
+            // Also after sorting: the report sums up by category. Not while a requested sync waits.
+            if (!syncRequested) syncRequested = await WriteReportAsync(stoppingToken);
             var delay = syncRequested ? TimeSpan.Zero : await TimeUntilDueAsync(stoppingToken);
             if (delay > TimeSpan.Zero)
             {
@@ -55,14 +55,24 @@ public sealed class SyncWorker(
         }
     }
 
-    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run. A sync the user
-    /// asks for meanwhile stops it (returns true: sync now), as does a time limit, so a long first run or a hanging
-    /// request does not hold up the sync; what is left is sorted after it.</summary>
-    private async Task<bool> CategorizeAsync(CancellationToken stoppingToken)
+    /// <summary>New bookings get their category (rules, then Claude); failures wait for the next run. Returns true when
+    /// a sync was asked for meanwhile.</summary>
+    private Task<bool> CategorizeAsync(CancellationToken stoppingToken) =>
+        RunInterruptibleAsync("Categorising", ct => categorizer.RunAsync(ct), CategorizeTimeLimit, stoppingToken);
+
+    /// <summary>The report on the past month, when due (a request to Claude).</summary>
+    private Task<bool> WriteReportAsync(CancellationToken stoppingToken) =>
+        RunInterruptibleAsync("Writing the monthly report", reports.CheckAsync, ReportTimeLimit, stoppingToken);
+
+    /// <summary>Runs work that may wait long for Claude. A sync the user asks for meanwhile stops it (returns true: sync
+    /// now), as does a time limit, so a long first run or a hanging request does not hold up the sync; what is left
+    /// follows after it.</summary>
+    private async Task<bool> RunInterruptibleAsync(string what, Func<CancellationToken, Task> work, TimeSpan timeLimit,
+        CancellationToken stoppingToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        limit.CancelAfter(CategorizeTimeLimit);
-        var run = categorizer.RunAsync(limit.Token);
+        limit.CancelAfter(timeLimit);
+        var run = work(limit.Token);
         var requested = trigger.WaitAsync(limit.Token).AsTask();
         var syncRequested = await Task.WhenAny(run, requested) == requested && requested.IsCompletedSuccessfully;
         // Stops the run after a request, or the wait for a request after the run.
@@ -73,12 +83,12 @@ public sealed class SyncWorker(
         }
         catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
         {
-            if (syncRequested) log.LogInformation("Categorising paused for a requested sync");
-            else log.LogWarning("Categorising took longer than {Limit}; the rest follows after the next sync", CategorizeTimeLimit);
+            if (syncRequested) log.LogInformation("{What} paused for a requested sync", what);
+            else log.LogWarning("{What} took longer than {Limit}; the rest follows after the next sync", what, timeLimit);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            log.LogError(e, "Categorising failed");
+            log.LogError(e, "{What} failed", what);
         }
         try
         {
@@ -93,6 +103,7 @@ public sealed class SyncWorker(
     }
 
     private static readonly TimeSpan CategorizeTimeLimit = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan ReportTimeLimit = TimeSpan.FromMinutes(5);
 
     private async Task CheckAlertsAsync(CancellationToken ct)
     {
@@ -106,17 +117,6 @@ public sealed class SyncWorker(
         }
     }
 
-    private async Task WriteReportAsync(CancellationToken ct)
-    {
-        try
-        {
-            await reports.CheckAsync(ct);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            log.LogError(e, "Writing the monthly report failed");
-        }
-    }
 
     private async Task CheckRemindersAsync(CancellationToken ct)
     {

@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace FinanceManager.Web.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261222004928_MonthlyReports")]
+    [Migration("20261222021455_MonthlyReports")]
     partial class MonthlyReports
     {
         /// <inheritdoc />
@@ -220,6 +220,12 @@ namespace FinanceManager.Web.Data.Migrations
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Announced")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Complete")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("CreatedAt")
