@@ -582,6 +582,19 @@ public sealed class AlertTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_name_made_to_stall_the_label_does_not()
+    {
+        await Seed();
+        var name = "X " + string.Join(' ', Enumerable.Repeat("111111", 40)) + " Y";
+        await Add(name, 49_99, "2026-06-11", Now);
+        await Add(name, 49_99, "2026-06-12", Now);
+
+        await Alerts.CheckAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Single(await Notifications());
+    }
+
+    [Fact]
     public async Task Budgets_warn_at_80_and_100_percent_once_a_month()
     {
         await Seed();

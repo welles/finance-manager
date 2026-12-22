@@ -125,7 +125,9 @@ public sealed class AlertService(
         {
             // Trailing words with digits removed, the spacing of the rest kept (a search must find the stored text).
             var trimmed = name.Trim();
-            var cut = System.Text.RegularExpressions.Regex.Replace(trimmed, @"(\s+\S*\d\S*)+$", "");
+            // Unambiguous and without backtracking: a crafted name must not stall the sync worker.
+            var cut = System.Text.RegularExpressions.Regex.Replace(trimmed, @"(\s+[^\s\d]*\d\S*)+$", "",
+                System.Text.RegularExpressions.RegexOptions.NonBacktracking);
             return cut.Length >= 2 ? cut : trimmed;
         }
     }
