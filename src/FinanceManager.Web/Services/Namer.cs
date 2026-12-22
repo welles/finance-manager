@@ -151,9 +151,11 @@ public sealed class Namer(
         var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
         // Behind a payment service every booking may be another merchant: its spelling says nothing. Also when it was
         // taken for a merchant before, unless the user said so.
-        var viaService = key is not null && answer.ViaService && IsOther(answer.Name, key)
-            && !string.Equals(answer.Name, await db.Counterparties.Where(c => alias != null && c.Id == alias.CounterpartyId).Select(c => c.Name)
-                .SingleOrDefaultAsync(ct), StringComparison.OrdinalIgnoreCase);
+        var learnt = alias?.CounterpartyId is { } learntId
+            ? await db.Counterparties.Where(c => c.Id == learntId).Select(c => c.Name).SingleOrDefaultAsync(ct) : null;
+        // What was learnt is only given up for an answer Claude is sure about.
+        var viaService = key is not null && answer.ViaService && (answer.Sure || learnt is null) && IsOther(answer.Name, key)
+            && !string.Equals(answer.Name, learnt, StringComparison.OrdinalIgnoreCase);
         if (viaService && alias is not { ByUser: true })
         {
             if (alias is null) db.CounterpartyAliases.Add(alias = new CounterpartyAlias { Key = key! });

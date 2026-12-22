@@ -26,7 +26,7 @@
                 <MudText Typo="Typo.caption" Class="mud-text-secondary">Claude ist sich bei den Namen nicht sicher.</MudText>
             }
             <MudTextField @bind-Value="_name" Label="Empfänger/Absender" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="NameService.MaxName"
-                          HelperText="@(_goesForAll ? "Gilt für alle Buchungen mit dieser Schreibweise." : "Gilt nur für diese Buchung.")" />
+                          HelperText="@(_goesForAll ? "Gilt für alle Buchungen mit dieser Schreibweise. Leer: nur hier wieder der Name der Bank." : "Gilt nur für diese Buchung.")" />
             @if (_claudeSaysService)
             {
                 <MudCheckBox T="bool" @bind-Value="_goesForAll" Dense="true" Color="Color.Primary" Label="Empfänger für alle Buchungen mit dieser Schreibweise" />

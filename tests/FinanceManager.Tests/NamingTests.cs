@@ -256,6 +256,37 @@ public sealed class NamingTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("PayPal Europe")]
+    [InlineData("Unzer")]
+    public async Task The_first_booking_of_a_payment_service_is_named_and_its_spelling_not_tied_to_the_merchant(string service)
+    {
+        _model.Names["Bestellung A"] = new("Shop A", false, "", true, ViaService: true);
+        _model.Names["Bestellung B"] = new("Shop B", false, "", false, ViaService: true);
+        var a = await Add(service, "Bestellung A", -10_00);
+        var b = await Add(service, "Bestellung B", -11_00);
+
+        await Namer.RunAsync();
+
+        Assert.Equal(("Shop A", "Shop B"), ((await Get(a)).ShownName, (await Get(b)).ShownName));
+        Assert.False(await Names.GoesForAllAsync(service.ToLowerInvariant()));
+    }
+
+    [Fact]
+    public async Task An_unsure_answer_does_not_undo_a_learnt_spelling()
+    {
+        _model.Names["REWE"] = new("Rewe", false, "", true);
+        await Add("REWE", null, -10_00);
+        await Namer.RunAsync();
+        _model.Names["REWE"] = new("Lieferando", false, "", false, ViaService: true);
+        var later = await Add("REWE", null, -11_00);
+
+        await Namer.RunAsync();
+
+        Assert.Equal("Rewe", (await Get(later)).ShownName);
+        Assert.True(await Names.GoesForAllAsync("rewe"));
+    }
+
+    [Theory]
     [InlineData("LIDL SAGT DANKE", "Lidl")]
     [InlineData("DB VERTRIEB", "Deutsche Bahn")]
     public async Task A_shop_called_a_payment_service_by_mistake_stays_known(string spelling, string name)
