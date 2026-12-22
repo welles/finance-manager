@@ -82,7 +82,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var names = await db.SubscriptionNames.AsNoTracking().ToListAsync(ct);
         var found = Find(debits, today);
         var titles = Match(found, names);
-        return found.Select(p => titles.TryGetValue(p, out var name) ? p with { Title = name.Name } : p).ToList();
+        return found.Select(p => titles.TryGetValue(p, out var name) && name.Name.Length > 0 ? p with { Title = name.Name } : p).ToList();
     }
 
     /// <summary>Which stored name belongs to which payment: the same counterparty and a similar amount, the closest pairs

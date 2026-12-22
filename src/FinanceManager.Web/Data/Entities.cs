@@ -185,7 +185,8 @@ public sealed class Counterparty
     public DateTimeOffset CreatedAt { get; set; }
 }
 
-/// <summary>A spelling that is known to be a counterparty: further bookings with it need no question to Claude.</summary>
+/// <summary>A spelling that is known to be a counterparty: further bookings with it get the name at once; Claude is
+/// only asked for their purpose.</summary>
 public sealed class CounterpartyAlias
 {
     public int Id { get; set; }
@@ -212,6 +213,7 @@ public sealed class SubscriptionName
     /// <summary>The last amount seen, in cents: follows price changes.</summary>
     public long AmountMinor { get; set; }
 
+    /// <summary>Empty when Claude was asked and could not tell: not asked again.</summary>
     public required string Name { get; set; }
 
     /// <summary>A more precise guess Claude is not sure about, for the user to look at.</summary>

@@ -35,6 +35,16 @@ public sealed class Namer(
             changed += await ApplyKnownAsync(db, start, ct);
             if (model.IsConfigured) await NameBookingsAsync(db, start, n => changed += n, ct);
             changed += await NameSubscriptionsAsync(db, ct);
+            // Names a changed bank text or a better answer left behind: Claude must not be told them any more.
+            await names.WriteLock.WaitAsync(ct);
+            try
+            {
+                await NameService.RemoveUnusedAsync(db, ct);
+            }
+            finally
+            {
+                names.WriteLock.Release();
+            }
         }
         finally
         {
@@ -123,7 +133,7 @@ public sealed class Namer(
             }
             written(batch.Length);
         }
-        if (answered && failed.Count > 0)
+        if (await GiveUpAsync(db, answered, failed.Count, ct))
             await Open(db).Where(t => failed.Contains(t.Id)).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingSource, NamingSource.Ai), ct);
     }
 
@@ -160,42 +170,78 @@ public sealed class Namer(
     private async Task<int> NameSubscriptionsAsync(AppDbContext db, CancellationToken ct)
     {
         var payments = (await recurring.FindAsync(ct)).Where(p => p.Counterparty is not null).ToList();
-        var open = payments.Where(p => p.Title is null).ToList();
-        if (model.IsConfigured && open.Count > 0)
-        {
-            var items = new List<SubscriptionItem>();
-            foreach (var (p, i) in open.Select((p, i) => (p, i)))
-            {
-                var ids = p.Bookings ?? [];
-                var texts = await db.Transactions.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderByDescending(t => t.BookingDate).Take(3)
-                    .Select(t => new { t.CounterpartyName, t.RemittanceInformation }).ToListAsync(ct);
-                items.Add(new SubscriptionItem(i, p.OnlyIban ? "Überweisung ohne Namen" : p.Label,
-                    texts.Select(t => $"{t.CounterpartyName} {t.RemittanceInformation}".Trim()).Where(t => t.Length > 0).Distinct().ToList(),
-                    p.LastAmount, p.Interval, p.Category));
-            }
-            try
-            {
-                foreach (var (i, title) in await model.NameSubscriptionsAsync(items, ct))
-                    if (NameService.Cut(title.Name, NameService.MaxName) is { } name)
-                        db.SubscriptionNames.Add(new SubscriptionName
-                        {
-                            CounterpartyKey = open[i].Counterparty!, AmountMinor = open[i].LastMinor, Name = name,
-                            Guess = NameService.Cut(title.Guess, NameService.MaxName),
-                        });
-                await db.SaveChangesAsync(ct);
-            }
-            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                log.LogWarning(e, "Naming the recurring payments failed");
-            }
-        }
+        var asked = RecurringPayments.Match(payments, await db.SubscriptionNames.AsNoTracking().ToListAsync(ct));
+        var open = payments.Where(p => !asked.ContainsKey(p)).ToList();
+        if (model.IsConfigured && open.Count > 0) await AskSubscriptionsAsync(db, open, ct);
         var changed = 0;
         foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
         {
             name.AmountMinor = payment.LastMinor;
-            changed += await NameService.SetPurposeAsync(db, payment, name.Name, ct);
+            if (name.Name.Length > 0) changed += await NameService.SetPurposeAsync(db, payment, name.Name, ct);
         }
         await db.SaveChangesAsync(ct);
         return changed;
     }
+
+    private async Task AskSubscriptionsAsync(AppDbContext db, List<RecurringPayment> open, CancellationToken ct)
+    {
+        var items = new List<SubscriptionItem>();
+        foreach (var (p, i) in open.Select((p, i) => (p, i)))
+        {
+            var ids = p.Bookings ?? [];
+            var texts = await db.Transactions.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderByDescending(t => t.BookingDate).Take(3)
+                .Select(t => new { t.CounterpartyName, t.RemittanceInformation }).ToListAsync(ct);
+            items.Add(new SubscriptionItem(i, p.OnlyIban ? "Überweisung ohne Namen" : p.Label,
+                texts.Select(t => $"{t.CounterpartyName} {t.RemittanceInformation}".Trim()).Where(t => t.Length > 0).Distinct().ToList(),
+                p.LastAmount, p.Interval, p.Category));
+        }
+        var batches = new Stack<SubscriptionItem[]>(items.Chunk(Math.Max(1, options.Value.BatchSize)).Reverse());
+        var failed = new List<int>();
+        var answered = false;
+        while (batches.TryPop(out var batch))
+        {
+            try
+            {
+                var titles = await model.NameSubscriptionsAsync(batch, ct);
+                answered = true;
+                foreach (var item in batch) Remember(item.Id, titles.GetValueOrDefault(item.Id));
+                await db.SaveChangesAsync(ct);
+            }
+            catch (ClassifierAnswerException e)
+            {
+                log.LogWarning(e, "Claude could not name {Count} recurring payments", batch.Length);
+                if (batch.Length > 1)
+                {
+                    batches.Push(batch[(batch.Length / 2)..]);
+                    batches.Push(batch[..(batch.Length / 2)]);
+                }
+                else
+                {
+                    failed.Add(batch[0].Id);
+                    if (!answered && failed.Count >= MaxFailures) break;
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogWarning(e, "Naming the recurring payments failed");
+                break;
+            }
+        }
+        if (!await GiveUpAsync(db, answered, failed.Count, ct)) return;
+        foreach (var id in failed) Remember(id, null);
+        await db.SaveChangesAsync(ct);
+
+        // Without a name as well: asked once.
+        void Remember(int id, SubscriptionTitle? title) => db.SubscriptionNames.Add(new SubscriptionName
+        {
+            CounterpartyKey = open[id].Counterparty!, AmountMinor = open[id].LastMinor,
+            Name = NameService.Cut(title?.Name, NameService.MaxName) ?? "", Guess = NameService.Cut(title?.Guess, NameService.MaxName),
+        });
+    }
+
+    /// <summary>Whether single failures are the items' own fault, so that they are not asked again: Claude answered in this
+    /// run, or did before and only a few failed (see <see cref="Categorizer"/>).</summary>
+    private async Task<bool> GiveUpAsync(AppDbContext db, bool answered, int failures, CancellationToken ct) =>
+        failures > 0 && (answered || (failures < MaxFailures
+            && await db.Settings.AnyAsync(s => s.Key == Categorizer.AnsweredKey && s.Value == options.Value.Model, ct)));
 }

@@ -14,6 +14,8 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
 
     /// <summary>The user's names for a booking. A changed counterparty goes for every booking spelled like this one, now
     /// and in future (not behind payment services); the purpose for this booking only.</summary>
+    /// <param name="name">Null leaves it as it is now (Claude may have named it since the user looked), empty goes back to the bank's.</param>
+    /// <param name="purpose">As <paramref name="name"/>.</param>
     public async Task SaveAsync(int transactionId, string? name, string? purpose, CancellationToken ct = default)
     {
         await WriteLock.WaitAsync(ct);
@@ -22,9 +24,10 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var t = await db.Transactions.Include(x => x.Counterparty).SingleAsync(x => x.Id == transactionId, ct);
             var before = t.CounterpartyId;
+            var rename = name is not null;
             name = Cut(name, MaxName);
-            if (name is null) t.CounterpartyId = null;
-            else if (name != (t.Counterparty?.Name ?? t.CounterpartyName?.Trim()))
+            if (rename && name is null) t.CounterpartyId = null;
+            else if (name is not null && name != (t.Counterparty?.Name ?? t.CounterpartyName?.Trim()))
             {
                 var counterparty = await GetOrAddAsync(db, name, isPerson: t.Counterparty?.IsPerson ?? false, ct);
                 // The same name in another case: the user's writing wins.
@@ -44,14 +47,15 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.CounterpartyId, counterparty.Id).SetProperty(x => x.NamingUnsure, false), ct);
                 }
             }
-            purpose = Cut(purpose, MaxPurpose);
-            t.DisplayPurpose = purpose == Cut(t.RemittanceInformation, MaxPurpose) ? null : purpose;
+            if (purpose is not null)
+            {
+                purpose = Cut(purpose, MaxPurpose);
+                t.DisplayPurpose = purpose == Cut(t.RemittanceInformation, MaxPurpose) ? null : purpose;
+            }
             t.NamingSource = NamingSource.User;
             t.NamingUnsure = false;
             await db.SaveChangesAsync(ct);
-            // Nobody goes by the old name any more.
-            await db.Counterparties.Where(c => c.Id == before && !db.Transactions.Any(x => x.CounterpartyId == c.Id)
-                && !db.CounterpartyAliases.Any(a => a.CounterpartyId == c.Id)).ExecuteDeleteAsync(ct);
+            await RemoveUnusedAsync(db, ct);
         }
         finally
         {
@@ -67,7 +71,7 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var names = await db.SubscriptionNames.Where(s => s.CounterpartyKey == key).ToListAsync(ct);
         // The one it carries now; a second contract at the same counterparty keeps its own.
-        var stored = names.Where(s => payment.Title is not null && s.Name == payment.Title)
+        var stored = names.Where(s => s.Name == (payment.Title ?? ""))
             .OrderBy(s => Math.Abs(s.AmountMinor - payment.LastMinor)).FirstOrDefault();
         if (stored is null) db.SubscriptionNames.Add(stored = new SubscriptionName { CounterpartyKey = key, Name = title });
         (stored.Name, stored.AmountMinor, stored.Guess, stored.ByUser) = (title, payment.LastMinor, null, true);
@@ -75,6 +79,11 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         await SetPurposeAsync(db, payment, title, ct);
         categories.NotifyChanged();
     }
+
+    /// <summary>Removes counterparties nothing goes by any more; call with <see cref="WriteLock"/>.</summary>
+    internal static Task RemoveUnusedAsync(AppDbContext db, CancellationToken ct) =>
+        db.Counterparties.Where(c => !db.Transactions.Any(x => x.CounterpartyId == c.Id)
+            && !db.CounterpartyAliases.Any(a => a.CounterpartyId == c.Id)).ExecuteDeleteAsync(ct);
 
     internal static async Task<int> SetPurposeAsync(AppDbContext db, RecurringPayment payment, string title, CancellationToken ct)
     {
