@@ -15,14 +15,26 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _count = (await Review.GetAsync()).Count;
+        await Load();
         Categories.Changed += OnChanged;
         Sync.Completed += OnChanged;
     }
 
+    private async Task Load()
+    {
+        try
+        {
+            _count = (await Review.GetSharedAsync()).Count;
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy with a sync, which reports when it is done: the old count until then.
+        }
+    }
+
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
-        _count = (await Review.GetAsync()).Count;
+        await Load();
         StateHasChanged();
     });
 

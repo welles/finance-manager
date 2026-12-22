@@ -125,7 +125,7 @@ else
     private async Task Load()
     {
         _categories = await Categories.GetCategoriesAsync();
-        _items = await Service.GetAsync();
+        _items = await Service.GetSharedAsync();
         // A chosen category that was deleted meanwhile.
         foreach (var (id, category) in _chosen.ToList())
             if (category is not null && _categories.All(c => c.Id != category)) _chosen.Remove(id);
@@ -133,7 +133,14 @@ else
 
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
-        await Load();
+        try
+        {
+            await Load();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy with a sync, which reports when it is done: the old list until then.
+        }
         StateHasChanged();
     });
 
@@ -143,7 +150,7 @@ else
         _busy = true;
         try
         {
-            await answer();
+            await answer(); // reloads by the change it reports
         }
         // Busy with a sync, or the booking or category is gone meanwhile.
         catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
@@ -154,7 +161,6 @@ else
         {
             _busy = false;
         }
-        await Load();
     }
 
     private async Task Edit(Transaction transaction) => await Dialogs.ShowAsync<CategoryDialog>("Buchung",

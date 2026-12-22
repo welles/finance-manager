@@ -75,9 +75,9 @@ public sealed class CategoryService(IDbContextFactory<AppDbContext> dbFactory, T
         category.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         category.BudgetMinor = budget is { } b ? (long)Math.Round(b * 100m) : null;
         await db.SaveChangesAsync(ct);
-        // A new category may fit what Claude found unclear or guessed before.
-        if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear || t.CategorySource == CategorySource.Guess)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None).SetProperty(t => t.CategoryId, (int?)null), ct);
+        // A new category may fit what Claude found unclear before. Guesses keep theirs until the user answers.
+        if (id is null) await db.Transactions.Where(t => t.CategorySource == CategorySource.Unclear)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CategorySource, CategorySource.None), ct);
         Changed?.Invoke();
         return category;
     }

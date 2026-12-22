@@ -28,8 +28,44 @@ public sealed record ReviewItems(IReadOnlyList<NameReview> Names, IReadOnlyList<
 }
 
 /// <summary>What Claude was not sure about, one question per spelling, and the user's answers.</summary>
-public sealed class ReviewService(IDbContextFactory<AppDbContext> dbFactory, NameService names, CategoryService categories, RecurringPayments recurring)
+public sealed class ReviewService
 {
+    private static readonly TimeSpan SharedFor = TimeSpan.FromMinutes(1);
+
+    private readonly IDbContextFactory<AppDbContext> dbFactory;
+    private readonly NameService names;
+    private readonly CategoryService categories;
+    private readonly RecurringPayments recurring;
+    private readonly TimeProvider time;
+    private readonly Lock _sharedLock = new();
+    private (Task<ReviewItems> Items, DateTimeOffset At)? _shared;
+
+    public ReviewService(IDbContextFactory<AppDbContext> dbFactory, NameService names, CategoryService categories, RecurringPayments recurring,
+        AccountService accounts, Banking.SyncService sync, TimeProvider time)
+    {
+        (this.dbFactory, this.names, this.categories, this.recurring, this.time) = (dbFactory, names, categories, recurring, time);
+        // Before the pages and menus, which are created later: they read anew after this.
+        categories.Changed += Forget;
+        accounts.Changed += Forget;
+        sync.Completed += Forget;
+    }
+
+    private void Forget()
+    {
+        lock (_sharedLock) _shared = null;
+    }
+
+    /// <summary>As <see cref="GetAsync"/>, read once for all pages and menus open until something changes.</summary>
+    public Task<ReviewItems> GetSharedAsync()
+    {
+        lock (_sharedLock)
+        {
+            if (_shared is not { } shared || shared.Items.IsFaulted || time.GetUtcNow() - shared.At > SharedFor)
+                _shared = shared = (Task.Run(() => GetAsync()), time.GetUtcNow());
+            return shared.Items;
+        }
+    }
+
     public async Task<ReviewItems> GetAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);

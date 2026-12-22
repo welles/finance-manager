@@ -181,6 +181,8 @@ public sealed class Namer(
             }
         }
         var counterparty = alias?.CounterpartyId;
+        // The spelling is known: only the purpose can be a guess, which is no question for the user.
+        var unsure = !answer.Sure && counterparty is null;
         if (counterparty is null && NameService.Cut(answer.Name, NameService.MaxName) is { } name)
         {
             counterparty = (await names.GetOrAddAsync(db, name, answer.IsPerson, ct)).Id;
@@ -195,7 +197,7 @@ public sealed class Namer(
         await Open(db).Where(t => t.Id == id).ExecuteUpdateAsync(s => s
             .SetProperty(t => t.CounterpartyId, t => t.NameByUser ? t.CounterpartyId : counterparty)
             .SetProperty(t => t.DisplayPurpose, t => t.PurposeByUser ? t.DisplayPurpose : purpose)
-            .SetProperty(t => t.NamingUnsure, t => !t.NameByUser && !answer.Sure).SetProperty(t => t.NamingDone, true), ct);
+            .SetProperty(t => t.NamingUnsure, t => !t.NameByUser && unsure).SetProperty(t => t.NamingDone, true), ct);
     }
 
     /// <summary>A name that is not the bank's spelling itself: "Lidl" called a payment service on "LIDL" is a slip.</summary>
