@@ -185,6 +185,21 @@ public sealed class ChatTests : IAsyncDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { from = 20260601 }), default));
         Assert.Contains("matches", await Tools.RunAsync("search_transactions", JsonDocument.Parse("""{"query":null}""").RootElement, default));
     }
+
+    [Fact]
+    public async Task A_long_period_by_month_keeps_the_newest_months()
+    {
+        await Seed();
+        for (var m = 0; m < ChatTools.MaxGroups + 5; m++)
+            await Add("REWE", -10_00, new DateOnly(2020, 1, 15).AddMonths(m).ToString("yyyy-MM-dd"), "Lebensmittel");
+
+        var summary = Parse(await Tools.RunAsync("summarize", Input(new { from = "2020-01-01", to = "2026-06-30", group_by = "month" }), default));
+
+        var groups = Groups(summary);
+        Assert.Equal(ChatTools.MaxGroups, groups.Count);
+        Assert.Equal(new DateOnly(2020, 1, 1).AddMonths(ChatTools.MaxGroups + 4).ToString("yyyy-MM"), groups[^1]);
+        Assert.Equal((5, "the oldest months"), (summary.GetProperty("more_groups").GetInt32(), summary.GetProperty("more_groups_are").GetString()));
+    }
     [Fact]
     public async Task Summaries_leave_transfers_out_and_group_as_asked()
     {
