@@ -12,7 +12,7 @@ namespace FinanceManager.Tests;
 public sealed class FakeClassifier : ICategoryClassifier
 {
     public bool IsConfigured { get; set; } = true;
-    public Dictionary<string, string> ByCounterparty { get; } = [];
+    public Dictionary<string, CategoryAnswer> ByCounterparty { get; } = [];
     public List<IReadOnlyList<ClassificationItem>> Requests { get; } = [];
     public Exception? FailWith { get; set; }
 
@@ -21,7 +21,7 @@ public sealed class FakeClassifier : ICategoryClassifier
 
     public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private async Task<IReadOnlyDictionary<int, string>> HangAsync(CancellationToken ct)
+    private async Task<IReadOnlyDictionary<int, CategoryAnswer>> HangAsync(CancellationToken ct)
     {
         Hanging.TrySetResult();
         await Task.Delay(Timeout.Infinite, ct);
@@ -34,7 +34,7 @@ public sealed class FakeClassifier : ICategoryClassifier
     /// <summary>Runs while the request is "in flight", before Claude answers.</summary>
     public Func<Task>? WhileAsking { get; set; }
 
-    public Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
+    public Task<IReadOnlyDictionary<int, CategoryAnswer>> ClassifyAsync(
         IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct)
     {
         Requests.Add(items);
@@ -43,7 +43,7 @@ public sealed class FakeClassifier : ICategoryClassifier
         if (items.Any(i => i.Counterparty is not null && Unanswerable.Contains(i.Counterparty)))
             throw new ClassifierAnswerException("Claude declined the request.");
         if (WhileAsking is { } whileAsking) { WhileAsking = null; whileAsking().GetAwaiter().GetResult(); }
-        IReadOnlyDictionary<int, string> result = items
+        IReadOnlyDictionary<int, CategoryAnswer> result = items
             .Where(i => i.Counterparty is not null && ByCounterparty.ContainsKey(i.Counterparty))
             .ToDictionary(i => i.Id, i => ByCounterparty[i.Counterparty!]);
         return Task.FromResult(result);
@@ -443,9 +443,9 @@ public sealed class CategoryTests : IAsyncDisposable
     {
         ClassificationItem[] items = [new(1, -1m, "A", null, null), new(2, -1m, "B", null, null)];
         var parsed = ClaudeCategoryClassifier.Parse(
-            """{"results":[{"id":1,"category":"Lebensmittel"},{"id":2,"category":"Erfunden"},{"id":3,"category":"Lebensmittel"}]}""",
+            """{"results":[{"id":1,"category":"Lebensmittel"},{"id":2,"category":"Erfunden","sure":false},{"id":3,"category":"Lebensmittel"}]}""",
             items);
-        Assert.Equal(new Dictionary<int, string> { [1] = "Lebensmittel", [2] = "Erfunden" }, parsed);
+        Assert.Equal(new Dictionary<int, CategoryAnswer> { [1] = "Lebensmittel", [2] = new("Erfunden", Sure: false) }, parsed);
 
         var schema = System.Text.Json.JsonSerializer.Serialize(ClaudeCategoryClassifier.Schema(["Lebensmittel", "Wohnen"]));
         Assert.Contains("\"enum\":[\"Lebensmittel\",\"Wohnen\",\"?\"]", schema);

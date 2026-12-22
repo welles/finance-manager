@@ -16,14 +16,21 @@ public sealed record ClassificationItem(int Id, decimal Amount, string? Counterp
 
 public sealed record CategoryInfo(string Name, string? Description);
 
-/// <summary>Sorts bookings into categories. Returns the category name per item id; <see cref="Unclear"/> where none fits.</summary>
+/// <summary>The category's name; <see cref="ICategoryClassifier.Unclear"/> where none fits.</summary>
+/// <param name="Sure">False for a guess the user should look at.</param>
+public sealed record CategoryAnswer(string Name, bool Sure = true)
+{
+    public static implicit operator CategoryAnswer(string name) => new(name);
+}
+
+/// <summary>Sorts bookings into categories. Returns the answer per item id.</summary>
 public interface ICategoryClassifier
 {
     const string Unclear = "?";
 
     bool IsConfigured { get; }
 
-    Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
+    Task<IReadOnlyDictionary<int, CategoryAnswer>> ClassifyAsync(
         IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct);
 }
 
@@ -35,14 +42,16 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
         the one category that fits best, by its exact name. The counterparty is the merchant, employer, landlord or
         person; card payments often carry the merchant with a city or terminal number, and payment services such as
         PayPal name the actual merchant in the purpose. Positive amounts are money coming in, negative money going out.
-        Answer "?" for a booking when no category fits or the text does not tell what it was for; do not guess.
+        sure: false when the category is a guess that may well be wrong (a shop that sells many things, a person, an
+        unknown name). Then still give the most likely category. Answer "?" only when nothing hints at what it was for
+        or no category fits.
         """;
 
     private AnthropicClient? _client;
 
     public bool IsConfigured => options.Value.IsConfigured;
 
-    public async Task<IReadOnlyDictionary<int, string>> ClassifyAsync(
+    public async Task<IReadOnlyDictionary<int, CategoryAnswer>> ClassifyAsync(
         IReadOnlyList<CategoryInfo> categories, IReadOnlyList<ClassificationItem> items, CancellationToken ct)
     {
         var o = options.Value;
@@ -70,7 +79,7 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
         if (response.StopReason == "refusal") throw new ClassifierAnswerException("Claude declined the request.");
         if (response.StopReason == "max_tokens") throw new ClassifierAnswerException("Claude's answer was cut off.");
         var text = string.Concat(response.Content.Select(b => b.TryPickText(out var t) ? t.Text : ""));
-        Dictionary<int, string> result;
+        Dictionary<int, CategoryAnswer> result;
         try
         {
             result = Parse(text, items);
@@ -119,8 +128,9 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
                     {
                         id = new { type = "integer" },
                         category = new { type = "string", @enum = names.Append(ICategoryClassifier.Unclear).ToArray() },
+                        sure = new { type = "boolean" },
                     },
-                    required = new[] { "id", "category" },
+                    required = new[] { "id", "category", "sure" },
                     additionalProperties = false,
                 },
             },
@@ -131,16 +141,16 @@ public sealed class ClaudeCategoryClassifier(IOptions<ClaudeOptions> options, IL
 
     /// <summary>Only ids that were asked; a name that is no category (renamed meanwhile, which the schema otherwise
     /// rules out) is kept for the categorizer, which leaves the booking open for the next run.</summary>
-    internal static Dictionary<int, string> Parse(string json, IReadOnlyList<ClassificationItem> items)
+    internal static Dictionary<int, CategoryAnswer> Parse(string json, IReadOnlyList<ClassificationItem> items)
     {
         var asked = items.Select(i => i.Id).ToHashSet();
-        var result = new Dictionary<int, string>();
+        var result = new Dictionary<int, CategoryAnswer>();
         using var doc = JsonDocument.Parse(json);
         foreach (var r in doc.RootElement.GetProperty("results").EnumerateArray())
         {
             if (r.TryGetProperty("id", out var id) && id.TryGetInt32(out var n) && asked.Contains(n)
                 && r.TryGetProperty("category", out var c) && c.GetString() is { Length: > 0 } name)
-                result[n] = name;
+                result[n] = new CategoryAnswer(name, !r.TryGetProperty("sure", out var sure) || sure.GetBoolean());
         }
         return result;
     }

@@ -1,0 +1,34 @@
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Services
+@inject ReviewService Review
+@inject CategoryService Categories
+@inject SyncService Sync
+@implements IDisposable
+
+@if (_count > 0)
+{
+    <span class="fm-count" aria-label="@($"{_count} offen")">@(_count > 99 ? "99+" : _count)</span>
+}
+
+@code {
+    private int _count;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _count = (await Review.GetAsync()).Count;
+        Categories.Changed += OnChanged;
+        Sync.Completed += OnChanged;
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        _count = (await Review.GetAsync()).Count;
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Categories.Changed -= OnChanged;
+        Sync.Completed -= OnChanged;
+    }
+}

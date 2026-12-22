@@ -1,0 +1,96 @@
+using FinanceManager.Web.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Web.Services;
+
+/// <summary>Bookings with one spelling whose counterparty Claude guessed.</summary>
+/// <param name="Latest">The newest of them, shown as the example.</param>
+/// <param name="AlsoKnownAs">Other spellings that are the same counterparty, if the guess joins them.</param>
+/// <param name="GoesForAll">The answer goes for the spelling, also in future (not behind payment services).</param>
+public sealed record NameReview(Transaction Latest, IReadOnlyList<int> Ids, IReadOnlyList<string> AlsoKnownAs, bool GoesForAll)
+{
+    /// <summary>What the bank calls it, without terminal numbers: the name when kept apart.</summary>
+    public string? OwnName => Latest.CounterpartyName is { } name && CounterpartyKey.For(name, null) is not null ? CounterpartyKey.Readable(name) : null;
+}
+
+/// <summary>Bookings of one spelling and direction whose category Claude guessed or did not find.</summary>
+/// <param name="Others">Categories other bookings of the spelling have: with others, one answer does not go for all.</param>
+public sealed record CategoryReview(Transaction Latest, IReadOnlyList<int> Ids, bool OneCounterparty, IReadOnlyCollection<int> Others)
+{
+    /// <summary>Whether the answer becomes a rule for the spelling: not behind payment services, and not where its
+    /// bookings are of several kinds (Amazon).</summary>
+    public bool GoesForAll(int? categoryId) => categoryId is { } id && OneCounterparty && Others.All(o => o == id);
+}
+
+public sealed record ReviewItems(IReadOnlyList<NameReview> Names, IReadOnlyList<CategoryReview> Categories, IReadOnlyList<RecurringPayment> Subscriptions)
+{
+    public int Count => Names.Count + Categories.Count + Subscriptions.Count;
+}
+
+/// <summary>What Claude was not sure about, one question per spelling, and the user's answers.</summary>
+public sealed class ReviewService(IDbContextFactory<AppDbContext> dbFactory, NameService names, CategoryService categories, RecurringPayments recurring)
+{
+    public async Task<ReviewItems> GetAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var open = await db.Transactions.From(await db.GetStartDateAsync(ct)).AsNoTracking()
+            .Include(t => t.Counterparty).Include(t => t.Category)
+            .Where(t => t.TransferAccountId == null && t.Status == TransactionStatus.Booked
+                && (t.NamingUnsure || t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear))
+            .OrderByDescending(t => t.BookingDate).ThenByDescending(t => t.Id).ToListAsync(ct);
+        var subscriptions = (await recurring.FindAsync(ct)).Where(p => p.Guess is not null).ToList();
+        if (open.Count == 0) return new ReviewItems([], [], subscriptions);
+
+        var services = await db.CounterpartyAliases.Where(a => a.CounterpartyId == null).Select(a => a.Key).ToHashSetAsync(ct);
+        // Null where the spelling says nothing about who it is: each booking is a question of its own.
+        string? Spelling(Transaction t) => CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key) && !services.Contains(key) ? key : null;
+
+        var unsure = open.Where(t => t.NamingUnsure).GroupBy(t => Spelling(t) ?? $"id:{t.Id}").Select(g => g.ToList()).ToList();
+        var guessed = unsure.Select(g => g[0].CounterpartyId).OfType<int>().ToHashSet();
+        var spellings = (await db.Transactions.AsNoTracking().Where(t => t.CounterpartyId != null && guessed.Contains(t.CounterpartyId.Value) && t.CounterpartyName != null)
+                .Select(t => new { t.CounterpartyId, Name = t.CounterpartyName! }).Distinct().ToListAsync(ct))
+            .ToLookup(t => t.CounterpartyId!.Value, t => t.Name);
+        var nameItems = unsure.Select(g => new NameReview(g[0], g.Select(t => t.Id).ToList(),
+            g[0].CounterpartyId is { } id
+                ? spellings[id].Where(n => CounterpartyKey.For(n, null) != CounterpartyKey.For(g[0])).Select(CounterpartyKey.Readable).Distinct().Order().Take(3).ToList()
+                : [],
+            Spelling(g[0]) is not null)).ToList();
+
+        var unsorted = open.Where(t => t.CategorySource is CategorySource.Guess or CategorySource.Unclear).ToList();
+        var sorted = unsorted.Count == 0 ? null : (await db.Transactions.AsNoTracking()
+                .Where(t => t.CategoryId != null && t.CategorySource != CategorySource.Guess)
+                .Select(t => new { t.CounterpartyName, t.CounterpartyIban, Incoming = t.AmountMinor > 0, Category = t.CategoryId!.Value }).Distinct().ToListAsync(ct))
+            .ToLookup(t => (CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban), t.Incoming), t => t.Category);
+        var categoryItems = unsorted.GroupBy(t => (Spelling(t) ?? $"id:{t.Id}", t.AmountMinor > 0, t.CategoryId)).Select(g => g.ToList())
+            .Select(g => new CategoryReview(g[0], g.Select(t => t.Id).ToList(), Spelling(g[0]) is not null,
+                sorted![(CounterpartyKey.For(g[0]), g[0].AmountMinor > 0)].ToHashSet())).ToList();
+        // Several guesses for one spelling are several kinds as well.
+        var kinds = categoryItems.Where(c => c.Latest.CategoryId is not null)
+            .ToLookup(c => (CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0), c => c.Latest.CategoryId!.Value);
+        categoryItems = categoryItems.Select(c => c with { Others = c.Others
+            .Union(kinds[(CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0)].Where(k => k != c.Latest.CategoryId)).ToHashSet() }).ToList();
+        return new ReviewItems(nameItems, categoryItems, subscriptions);
+    }
+
+    /// <summary>The guess is right.</summary>
+    public Task ConfirmAsync(NameReview item, CancellationToken ct = default) =>
+        AnswerAsync(item, item.Latest.Counterparty?.Name ?? item.OwnName, ct);
+
+    /// <summary>Not the same as the others: goes by its own name.</summary>
+    public Task SeparateAsync(NameReview item, CancellationToken ct = default) => AnswerAsync(item, item.OwnName, ct);
+
+    private async Task AnswerAsync(NameReview item, string? name, CancellationToken ct)
+    {
+        if (item.GoesForAll && name is not null) await names.SaveAsync(item.Latest.Id, name, null, forAll: true, ct);
+        else
+            foreach (var id in item.Ids) await names.SaveAsync(id, name, null, ct: ct);
+    }
+
+    public async Task AnswerAsync(CategoryReview item, int? categoryId, CancellationToken ct = default)
+    {
+        if (item.GoesForAll(categoryId)) await categories.SetCategoryAsync(item.Latest.Id, categoryId, remember: true, ct);
+        else await categories.AnswerAsync(item.Ids, categoryId, ct);
+    }
+
+    public Task AnswerAsync(RecurringPayment payment, string name, CancellationToken ct = default) => names.RenameSubscriptionAsync(payment, name, ct);
+}
