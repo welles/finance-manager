@@ -71,9 +71,9 @@ public static partial class IbanMask
         return remainder;
     }
 
-    /// <summary>Country code (any case) and two digits, then 11 to 30 letters or digits with up to three separators
-    /// (spaces, hyphens, dots, slashes, line breaks) between them. No word boundary before: "IBANDE89..." or "ZahlungDE89..."
-    /// count too.</summary>
-    [GeneratedRegex(@"\G[A-Za-z]{2}[0-9]{2}(?:[ \u00A0\-./\r\n]{0,3}[A-Za-z0-9]){11,30}")]
+    /// <summary>Country code (any case), two digits, then 11 to 30 letters or digits, with up to three separators (spaces,
+    /// tabs, hyphens, dots, slashes, line breaks) between any two of them. No word boundary before:
+    /// "IBANDE89..." or "ZahlungDE89..." count too.</summary>
+    [GeneratedRegex(@"\G[A-Za-z]{2}(?:[ \t\u00A0\-./\r\n]{0,3}[0-9]){2}(?:[ \t\u00A0\-./\r\n]{0,3}[A-Za-z0-9]){11,30}")]
     private static partial Regex Candidate();
 }

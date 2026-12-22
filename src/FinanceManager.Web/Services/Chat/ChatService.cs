@@ -41,6 +41,12 @@ public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatS
 {
     internal const int MaxRounds = 12;
 
+    /// <summary>Characters of text, tool calls and results a conversation may hold (about 150k tokens): it is sent in full
+    /// with every step, so beyond that it gets slow and expensive and finally too long for the model.</summary>
+    internal const int MaxSize = 600_000;
+
+    public const string TooLong = "Dieser Chat ist zu lang geworden. Starte bitte einen neuen Chat.";
+
     public bool IsConfigured => model.IsConfigured;
 
     /// <summary>The answer to <paramref name="question"/>; <paramref name="step"/> learns which tool runs. On an error the
@@ -54,6 +60,7 @@ public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatS
         {
             for (var round = 0; round < MaxRounds; round++)
             {
+                if (Size(conversation) > MaxSize) throw new ChatAnswerException(TooLong);
                 var reply = await model.NextAsync(conversation, ChatTools.Definitions, ct);
                 conversation.Turns.Add(new AssistantTurn(reply));
                 if (reply.ToolCalls.Count == 0)
@@ -93,4 +100,12 @@ public sealed class ChatService(IChatModel model, ChatTools tools, ILogger<ChatS
             throw;
         }
     }
+
+    internal static int Size(ChatConversation conversation) => conversation.Turns.Sum(t => t switch
+    {
+        UserTurn u => u.Text.Length,
+        AssistantTurn a => a.Reply.Text.Length + a.Reply.ToolCalls.Sum(c => c.Input.GetRawText().Length),
+        ToolResultsTurn r => r.Results.Sum(x => x.Content.Length),
+        _ => 0,
+    });
 }

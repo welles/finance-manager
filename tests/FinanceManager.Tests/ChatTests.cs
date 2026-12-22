@@ -108,6 +108,8 @@ public sealed class ChatTests : IAsyncDisposable
     [InlineData("Rechnung RE2024 DE02120300000000202051", "Rechnung RE2024 [IBAN]")]
     [InlineData("Max Mustermann DE02 1203 0000 0000 2020 51", "Max Mustermann [IBAN]")]
     [InlineData("an de89370400440532013000", "an [IBAN]")]
+    [InlineData("Miete an DE 89 3704 0044 0532 0130 00", "Miete an [IBAN]")]
+    [InlineData("DE89\t3704\t0044\t0532\t0130\t00", "[IBAN]")]
     [InlineData("DE89 3704 0044\r\n0532 0130 00", "[IBAN]")]
     [InlineData("DE89 3704 0044  0532.0130/00 danke", "[IBAN] danke")]
     // Check digits wrong: an order number, not an IBAN.
@@ -162,6 +164,26 @@ public sealed class ChatTests : IAsyncDisposable
         var accounts = await Tools.RunAsync("list_accounts", Input(new { }), default);
         Assert.Contains("Giro [IBAN]", accounts);
         Assert.DoesNotContain("DE89", accounts);
+    }
+
+    [Fact]
+    public async Task A_chat_that_got_too_long_asks_for_a_new_one_and_wrong_input_types_are_errors()
+    {
+        await Seed();
+        var conversation = new ChatConversation();
+        conversation.Turns.Add(new UserTurn(new string('x', ChatService.MaxSize)));
+        conversation.Turns.Add(new AssistantTurn(new ModelReply("Ok.", [])));
+
+        var e = await Assert.ThrowsAsync<ChatAnswerException>(() => Chat.AskAsync(conversation, "Noch eine Frage"));
+
+        Assert.Equal(ChatService.TooLong, e.Message);
+        Assert.Equal(2, conversation.Turns.Count);
+        Assert.Empty(_model.TurnsSeen);
+        // A filter of the wrong type is not dropped silently.
+        await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { limit = "50" }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { include_transfers = "true" }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => Tools.RunAsync("search_transactions", Input(new { from = 20260601 }), default));
+        Assert.Contains("matches", await Tools.RunAsync("search_transactions", JsonDocument.Parse("""{"query":null}""").RootElement, default));
     }
     [Fact]
     public async Task Summaries_leave_transfers_out_and_group_as_asked()

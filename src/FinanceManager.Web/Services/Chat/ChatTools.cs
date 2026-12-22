@@ -269,21 +269,29 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string? String(JsonElement input, string name) =>
-        input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    /// <summary>The property if given (not null); one of the wrong kind is an error, so a filter is never dropped silently.</summary>
+    private static JsonElement? Get(JsonElement input, string name, params JsonValueKind[] kinds)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return null;
+        return kinds.Contains(v.ValueKind) ? v : throw new ArgumentException($"{name} has the wrong type ({v.ValueKind}).");
+    }
+
+    private static string? String(JsonElement input, string name) => Get(input, name, JsonValueKind.String)?.GetString();
 
     /// <summary>Amounts in euros, up to a billion (beyond that a number only overflows).</summary>
     private static decimal? Number(JsonElement input, string name)
     {
-        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number) return null;
+        if (Get(input, name, JsonValueKind.Number) is not { } v) return null;
         return v.TryGetDecimal(out var d) && Math.Abs(d) <= 1_000_000_000m ? d : throw new ArgumentException($"{name} must be an amount up to 1000000000.");
     }
 
-    private static int? Int(JsonElement input, string name) =>
-        input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
+    private static int? Int(JsonElement input, string name)
+    {
+        if (Get(input, name, JsonValueKind.Number) is not { } v) return null;
+        return v.TryGetInt32(out var i) ? i : throw new ArgumentException($"{name} must be a whole number.");
+    }
 
-    private static bool? Bool(JsonElement input, string name) =>
-        input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+    private static bool? Bool(JsonElement input, string name) => Get(input, name, JsonValueKind.True, JsonValueKind.False)?.GetBoolean();
 
     private static DateOnly? Date(JsonElement input, string name) => String(input, name) is { } s
         ? DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d
