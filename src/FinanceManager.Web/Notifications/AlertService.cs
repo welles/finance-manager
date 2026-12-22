@@ -45,12 +45,12 @@ public sealed class AlertService(
 
     internal const int DuplicateWindowDays = 3;
 
-    /// <summary>That amount came there in this many groups of a few days before, none of them reported: a habit (day
+    /// <summary>That amount came there this often within a few days before (pairs, not reported): a habit (day
     /// tickets), not a double debit. A monthly payment that comes twice is never a habit.</summary>
-    internal const int HabitCount = 2;
+    internal const int HabitPairs = 2;
 
-    /// <summary>Groups of that amount there, reported or not, from which on it is a habit anyway.</summary>
-    internal const int ReportedHabitCount = 3;
+    /// <summary>Pairs of that amount there, reported or not, from which on it is a habit anyway.</summary>
+    internal const int ReportedHabitPairs = 3;
 
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
 
@@ -104,7 +104,9 @@ public sealed class AlertService(
     private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
     {
         var byKey = debits.Where(d => d.Key is not null).ToLookup(d => d.Key!);
-        foreach (var d in fresh.Where(d => d.Key is not null))
+        // Not for payment services (PayPal, Klarna, ...): behind them are many merchants, their amounts say nothing
+        // about each other.
+        foreach (var d in fresh.Where(d => d.Key is not null && CounterpartyKey.SuggestRule(d.Key)))
         {
             var before = byKey[d.Key!].Where(h => h.Id != d.Id && h.BookingDate < d.BookingDate && h.BookingDate >= d.BookingDate.AddDays(-365))
                 .Select(h => h.Minor).Order().ToList();
@@ -142,25 +144,18 @@ public sealed class AlertService(
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
-            // A habit (the same day ticket again and again) is no double debit: that amount came there in groups of a
-            // few days before, groups nobody was warned about. A merchant that double-charged before (and was
-            // reported) is no habit.
-            var earlierGroups = Groups(all.Where(o => o.BookingDate < chainFrom)).Where(g => g.Count >= 2).ToList();
-            var unreported = earlierGroups.Count(g => !reported.Contains($"duplicate:{g.Min(o => o.Id)}"));
-            // A habit that began while alerts were on was reported each time: from enough groups on it is one anyway.
-            if (unreported >= HabitCount || earlierGroups.Count >= ReportedHabitCount) continue;
-            // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group), recent ones
-            // only: one alert per group, keyed by its first booking, with the real count.
-            var candidates = all.Where(o => o.BookingDate >= chainFrom).ToList();
-            var same = new List<Debit> { d };
-            for (var grown = true; grown;)
-            {
-                var add = candidates.Where(o => !same.Contains(o)
-                    && same.Any(s => Math.Abs(o.BookingDate.DayNumber - s.BookingDate.DayNumber) <= DuplicateWindowDays)).ToList();
-                same.AddRange(add);
-                grown = add.Count > 0;
-            }
-            same = same.OrderBy(o => o.BookingDate).ThenBy(o => o.Id).ToList();
+            // A habit (day tickets, daily or twice a week) is no double debit. Counted in pairs of that amount there at
+            // most a few days apart, before the recent days: a run of daily tickets is many pairs. Pairs of groups that
+            // were reported (a merchant that double-charged) only count from a few on, so a habit that began while
+            // alerts were on goes quiet after some weeks.
+            var groups = Groups(all.Where(o => o.BookingDate < chainFrom));
+            var pairs = groups.Sum(g => g.Count - 1);
+            var unreportedPairs = groups.Where(g => !reported.Contains($"duplicate:{g.Min(o => o.Id)}")).Sum(g => g.Count - 1);
+            if (unreportedPairs >= HabitPairs || pairs >= ReportedHabitPairs) continue;
+            // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group) over all the
+            // history, so the key (its first booking) stays the same from day to day: one alert per group, with the
+            // real count.
+            var same = Groups(all).Single(g => g.Contains(d));
             if (same.Count < 2) continue;
             var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
             var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
