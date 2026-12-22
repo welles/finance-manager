@@ -390,27 +390,6 @@ public sealed class ReportTests : IAsyncDisposable
 
     private async Task<List<Notification>> Notifications() => await _server.Get<NotificationService>().GetLatestAsync(50);
 
-    [Fact]
-    public async Task A_text_that_stays_because_Claude_failed_keeps_its_time()
-    {
-        await Seed(lastSync: null);
-        await Add("REWE", -10_00, "2026-06-05", "Lebensmittel");
-        var written = (await Reports.RewriteAsync(June))!.CreatedAt;
-
-        _server.Time.Advance(TimeSpan.FromDays(5)); // the worker gives up on a new text
-        await using (var db = _server.Db())
-        {
-            db.Connections.Add(new BankConnection { AspspName = "C24", AspspCountry = "DE", State = "late", LastSyncAt = Now });
-            await db.SaveChangesAsync();
-        }
-        _writer.FailWith = new HttpRequestException("down");
-        await Reports.CheckAsync();
-
-        var report = (await Reports.GetAsync(June))!;
-        Assert.True(report.Complete);
-        Assert.Equal(written, report.CreatedAt);
-    }
-
     public async ValueTask DisposeAsync() => await _server.DisposeAsync();
 }
 

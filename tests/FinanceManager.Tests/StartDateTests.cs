@@ -132,32 +132,40 @@ public sealed class StartDateTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_report_text_from_before_a_change_is_not_shown_until_written_again()
+    public async Task A_report_text_written_with_another_start_date_is_hidden_only_where_it_matters()
     {
-        await Seed();
-        await Add("Laden", -20_00, "2026-05-20");
-        await using (var db = _server.Db())
+        var writer = new FakeReportWriter();
+        await using var server = new TestServer(services: s => s.Replace(ServiceDescriptor.Singleton<IReportWriter>(writer)));
+        await Seed(server);
+        await Add("Laden", -20_00, "2026-05-20", server: server);
+        var (reports, service) = (server.Get<ReportService>(), server.Get<StartDateService>());
+        var may = new DateOnly(2026, 5, 1);
+        await reports.RewriteAsync(may);
+        var http = server.CreateClient();
+        async Task<bool> Shown()
         {
-            db.Reports.Add(new MonthlyReport { Month = new DateOnly(2026, 5, 1), CreatedAt = _server.Time.GetUtcNow(), Headline = "Alte Zeile", Summary = "Alter Text" });
-            await db.SaveChangesAsync();
+            var html = WebUtility.HtmlDecode(await http.GetStringAsync("/reports/2026-05"));
+            Assert.NotEqual(html.Contains("Erster Absatz."), html.Contains("mit einem anderen Startdatum geschrieben"));
+            return html.Contains("Erster Absatz.");
         }
-        var http = _server.CreateClient();
-        async Task<string> Page() => WebUtility.HtmlDecode(await http.GetStringAsync("/reports/2026-05"));
-        Assert.Contains("Alter Text", await Page());
 
-        _server.Time.Advance(TimeSpan.FromMinutes(1));
-        await Service.SetAsync(null); // no change
-        Assert.Contains("Alter Text", await Page());
-        await Service.SetAsync(new DateOnly(2026, 5, 15));
-        var html = await Page();
-        Assert.DoesNotContain("Alter Text", html);
-        Assert.DoesNotContain("Alte Zeile", html);
-        Assert.Contains("Änderung des Startdatums", html);
+        Assert.True(await Shown());
+        await service.SetAsync(new DateOnly(2025, 11, 1)); // all six months compared with are still there
+        Assert.True(await Shown());
+        await service.SetAsync(new DateOnly(2026, 5, 15));
+        Assert.False(await Shown());
+        await service.SetAsync(null); // back to what it was written with
+        Assert.True(await Shown());
 
-        _server.Time.Advance(TimeSpan.FromMinutes(1));
-        await using (var db = _server.Db())
-            await db.Reports.ExecuteUpdateAsync(s => s.SetProperty(r => r.CreatedAt, _server.Time.GetUtcNow()).SetProperty(r => r.Summary, "Neuer Text"));
-        Assert.Contains("Neuer Text", await Page());
+        await service.SetAsync(new DateOnly(2026, 5, 15));
+        writer.FailWith = new HttpRequestException("down");
+        Assert.Null(await reports.RewriteAsync(may));
+        Assert.False(await Shown());
+        writer.FailWith = null;
+        await reports.RewriteAsync(may);
+        Assert.True(await Shown());
+        await service.SetAsync(null);
+        Assert.False(await Shown());
     }
 
     [Fact]
@@ -211,17 +219,17 @@ public sealed class StartDateTests : IAsyncDisposable
         Assert.Contains("01.06.2026", settings);
     }
 
-    private async Task Seed()
+    private async Task Seed(TestServer? server = null)
     {
-        await using var db = _server.Db();
+        await using var db = (server ?? _server).Db();
         _giro = new Account { IdentificationHash = "g", Currency = "EUR", Name = "Girokonto", BalanceMinor = 1000_00 };
         db.Accounts.Add(_giro);
         await db.SaveChangesAsync();
     }
 
-    private async Task Add(string counterparty, long minor, string date, DateTimeOffset? importedAt = null)
+    private async Task Add(string counterparty, long minor, string date, DateTimeOffset? importedAt = null, TestServer? server = null)
     {
-        await using var db = _server.Db();
+        await using var db = (server ?? _server).Db();
         db.Transactions.Add(new Transaction
         {
             AccountId = _giro.Id, ExternalId = $"ref:{_n++}", Currency = "EUR", AmountMinor = minor, BookingDate = DateOnly.Parse(date),

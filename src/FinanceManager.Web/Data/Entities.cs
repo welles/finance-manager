@@ -278,6 +278,19 @@ public sealed class MonthlyReport
     /// <summary>One sentence for the push; null without Claude.</summary>
     public string? Headline { get; set; }
 
+    /// <summary>The app's start date when the text was written; with another one the text may not fit the figures (see
+    /// <see cref="Fits"/>).</summary>
+    public DateOnly? StartDate { get; set; }
+
+    /// <summary>Whether the text fits the figures shown with this start date: written with the same one, or neither cuts
+    /// into the month or those it is compared with.</summary>
+    public bool Fits(DateOnly? start)
+    {
+        var from = Month.AddMonths(-Services.ReportQueries.TrendMonths);
+        DateOnly? Effective(DateOnly? s) => s > from ? s : null;
+        return Effective(StartDate) == Effective(start);
+    }
+
     /// <summary>Claude's summary, paragraphs separated by blank lines; null without Claude.</summary>
     public string? Summary { get; set; }
 
