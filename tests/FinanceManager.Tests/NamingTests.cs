@@ -464,6 +464,39 @@ public sealed class NamingTests : IAsyncDisposable
         Assert.StartsWith("2 × 20,00 € an Steam am 14. Juni und 15. Juni.", (await db.Notifications.SingleAsync()).Body);
     }
 
+    [Theory]
+    [InlineData(600_00, "sonst meist um 40,00 €")]
+    [InlineData(45_00, null)]
+    public async Task A_first_payment_at_another_market_is_compared_with_the_whole_counterparty(long amount, string? expected)
+    {
+        _model.Names["EDEKA MUELLER"] = new("Edeka", false, "", true);
+        _model.Names["E-CENTER NORD"] = new("Edeka", false, "", true);
+        foreach (var date in new[] { "2026-03-02", "2026-04-11", "2026-05-20" }) await Add("EDEKA MUELLER", null, -40_00, date);
+        await Add("E-CENTER NORD", null, -amount, "2026-06-14");
+        await Namer.RunAsync();
+
+        await _server.Get<FinanceManager.Web.Notifications.AlertService>().CheckAsync();
+
+        await using var db = _server.Db();
+        var bodies = await db.Notifications.Select(n => n.Body).ToListAsync();
+        if (expected is null) Assert.Empty(bodies);
+        else Assert.Contains(expected, Assert.Single(bodies));
+    }
+
+    [Fact]
+    public async Task An_unrecognised_booking_is_no_double_debit_of_two_merchants()
+    {
+        _model.Names["Spotify"] = new("Spotify", false, "", true);
+        _model.Names["Steam"] = new("Steam", false, "", true);
+        foreach (var purpose in new[] { "Spotify", "Steam", "Nr 1" }) await Add("PayPal Europe", purpose, -20_00, "2026-06-14");
+        await Namer.RunAsync();
+
+        await _server.Get<FinanceManager.Web.Notifications.AlertService>().CheckAsync();
+
+        await using var db = _server.Db();
+        Assert.DoesNotContain(await db.Notifications.Select(n => n.Body).ToListAsync(), b => b.StartsWith("3 ×"));
+    }
+
     [Fact]
     public async Task Transfers_are_left_out_and_nothing_is_asked_without_a_key()
     {

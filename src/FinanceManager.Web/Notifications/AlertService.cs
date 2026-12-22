@@ -110,8 +110,8 @@ public sealed class AlertService(
                     .Where(t => t.AmountMinor < 0 && t.TransferAccountId == null && t.BookingDate < historyFrom)
                     .Select(t => new { t.CounterpartyName, t.CounterpartyIban }).Distinct().ToListAsync(ct))
                 .Select(t => CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban)).OfType<string>().ToHashSet();
-            var services = await db.CounterpartyAliases.Where(a => a.CounterpartyId == null).Select(a => a.Key).ToListAsync(ct);
-            await UnusualAsync(debits, fresh.Where(d => d.Key is null || !services.Contains(d.Key)).ToList(), older, ct);
+            var services = await db.CounterpartyAliases.Where(a => a.CounterpartyId == null).Select(a => a.Key).ToHashSetAsync(ct);
+            await UnusualAsync(debits, fresh, older, services, ct);
         }
         if (enabled.Contains(AlertKind.Duplicate)) await DuplicatesAsync(db, debits, fresh, settled, recentFrom, ct);
         if (enabled.Contains(AlertKind.Budget)) await BudgetsAsync(db, today, fresh, start, ct);
@@ -126,14 +126,19 @@ public sealed class AlertService(
         public string Label => Shown ?? (Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : CounterpartyKey.Readable(Name!)) : "Unbekannt");
     }
 
-    private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
+    private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, HashSet<string> services,
+        CancellationToken ct)
     {
-        var byKey = debits.Where(d => d.Key is not null).ToLookup(d => d.Key!);
+        var known = debits.Where(d => d.Key is not null).ToList();
+        bool IsService(string key) => services.Contains(key) || !CounterpartyKey.SuggestRule(key);
         // Not for payment services (PayPal, Klarna, ...): behind them are many merchants, their amounts say nothing
         // about each other.
-        foreach (var d in fresh.Where(d => d.Key is not null && CounterpartyKey.SuggestRule(d.Key)))
+        foreach (var d in fresh.Where(d => d.Key is not null && !IsService(d.Key)))
         {
-            var before = byKey[d.Key!].Where(h => Earlier(h, d) && h.BookingDate >= d.BookingDate.AddDays(-365))
+            // All spellings of the counterparty: the first payment at another EDEKA market is not the first to Edeka.
+            var keys = known.Where(h => d.Shown is not null && h.Shown == d.Shown && !IsService(h.Key!)).Select(h => h.Key!).Append(d.Key!).ToHashSet();
+            var history = known.Where(h => keys.Contains(h.Key!) || (d.Shown is not null && h.Shown == d.Shown)).ToList();
+            var before = history.Where(h => Earlier(h, d) && h.BookingDate >= d.BookingDate.AddDays(-365))
                 .Select(h => h.Minor).Order().ToList();
             if (before.Count >= 3)
             {
@@ -152,8 +157,8 @@ public sealed class AlertService(
             }
             // No earlier payment at all: neither in the loaded history (also beyond the year, e.g. 370 days before)
             // nor before it.
-            else if (d.Minor >= LargeNewMinor && !paidBefore.Contains(d.Key!)
-                && !byKey[d.Key!].Any(h => Earlier(h, d)))
+            else if (d.Minor >= LargeNewMinor && !paidBefore.Overlaps(keys)
+                && !history.Any(h => Earlier(h, d)))
             {
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Große Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, zum ersten Mal an diese Gegenpartei.", Search(d.Label), ct);
@@ -172,6 +177,8 @@ public sealed class AlertService(
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor
                 // Two merchants behind one payment service are no double debit.
                 && (o.Shown is null || d.Shown is null || o.Shown == d.Shown)).ToList();
+            // Not recognised itself: which of several merchants it belongs to is open.
+            if (d.Shown is null && all.Select(o => o.Shown).OfType<string>().Distinct().Count() > 1) all = all.Where(o => o.Shown is null).ToList();
             // A habit (day tickets, daily or twice a week) is no double debit. Counted in pairs of that amount there at
             // most a few days apart, among the bookings known before this one was fetched (what a sync catches up on
             // all at once is no habit of itself): a run of daily tickets is many pairs. Pairs of groups that were

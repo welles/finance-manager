@@ -58,7 +58,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(t => t.CategoryId);
             e.HasOne(t => t.Counterparty).WithMany().HasForeignKey(t => t.CounterpartyId).OnDelete(DeleteBehavior.SetNull);
             e.Property(t => t.DisplayPurpose).HasMaxLength(200);
-            // Bookings from before the names existed.
             e.Ignore(t => t.Amount);
             e.Ignore(t => t.ShownName);
             e.Ignore(t => t.ShownPurpose);
