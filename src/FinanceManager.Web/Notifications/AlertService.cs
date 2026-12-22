@@ -98,7 +98,17 @@ public sealed class AlertService(
     {
         public string? Key => CounterpartyKey.For(Name, Iban);
         /// <summary>What the key goes by: the name, or the IBAN where the name has no letters (as in the key).</summary>
-        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : Name!.Trim()) : "Unbekannt";
+        public string Label => Key is { } key ? (key.StartsWith("iban:", StringComparison.Ordinal) ? Iban! : Readable(Name!)) : "Unbekannt";
+
+        /// <summary>The name up to its first digit ("REWE SAGT DANKE 4711" becomes "REWE SAGT DANKE"): what all bookings
+        /// under the key have in common, so the link finds them all.</summary>
+        private static string Readable(string name)
+        {
+            var trimmed = name.Trim();
+            var digit = trimmed.IndexOfAny("0123456789".ToCharArray());
+            var cut = (digit > 0 ? trimmed[..digit] : trimmed).TrimEnd(' ', '-', '/', '.', ',', '*', '#', ':');
+            return cut.Length >= 2 ? cut : trimmed;
+        }
     }
 
     private async Task UnusualAsync(List<Debit> debits, List<Debit> fresh, HashSet<string> paidBefore, CancellationToken ct)
@@ -108,7 +118,7 @@ public sealed class AlertService(
         // about each other.
         foreach (var d in fresh.Where(d => d.Key is not null && CounterpartyKey.SuggestRule(d.Key)))
         {
-            var before = byKey[d.Key!].Where(h => h.Id != d.Id && h.BookingDate < d.BookingDate && h.BookingDate >= d.BookingDate.AddDays(-365))
+            var before = byKey[d.Key!].Where(h => Earlier(h, d) && h.BookingDate >= d.BookingDate.AddDays(-365))
                 .Select(h => h.Minor).Order().ToList();
             if (before.Count >= 3)
             {
@@ -128,7 +138,7 @@ public sealed class AlertService(
             // No earlier payment at all: neither in the loaded history (also beyond the year, e.g. 370 days before)
             // nor before it.
             else if (d.Minor >= LargeNewMinor && !paidBefore.Contains(d.Key!)
-                && !byKey[d.Key!].Any(h => h.Id != d.Id && h.BookingDate < d.BookingDate))
+                && !byKey[d.Key!].Any(h => Earlier(h, d)))
             {
                 await notifications.NotifyAsync($"unusual:{d.Id}", "Große Ausgabe",
                     $"{Money(d.Minor)} an {d.Label} am {Day(d.BookingDate)}, zum ersten Mal an diese Gegenpartei.", Search(d.Label), ct);
@@ -139,8 +149,9 @@ public sealed class AlertService(
     private async Task DuplicatesAsync(AppDbContext db, List<Debit> debits, List<Debit> fresh, DateOnly recentFrom, CancellationToken ct)
     {
         var chainFrom = recentFrom.AddDays(-DuplicateWindowDays);
+        // Keys are duplicate:{first id}:{count}; a group counts as reported by its first booking.
         var reported = (await db.Notifications.AsNoTracking().Where(n => n.Key != null && n.Key.StartsWith("duplicate:"))
-            .Select(n => n.Key!).ToListAsync(ct)).ToHashSet();
+            .Select(n => n.Key!).ToListAsync(ct)).Select(k => k.Split(':')[1]).ToHashSet();
         foreach (var d in fresh.Where(d => d.Key is not null && d.Minor >= DuplicateMinMinor))
         {
             var all = debits.Where(o => o.AccountId == d.AccountId && o.Key == d.Key && o.Minor == d.Minor).ToList();
@@ -150,7 +161,7 @@ public sealed class AlertService(
             // alerts were on goes quiet after some weeks.
             var groups = Groups(all.Where(o => o.BookingDate < chainFrom));
             var pairs = groups.Sum(g => g.Count - 1);
-            var unreportedPairs = groups.Where(g => !reported.Contains($"duplicate:{g.Min(o => o.Id)}")).Sum(g => g.Count - 1);
+            var unreportedPairs = groups.Where(g => !reported.Contains(g.Min(o => o.Id).ToString(CultureInfo.InvariantCulture))).Sum(g => g.Count - 1);
             if (unreportedPairs >= HabitPairs || pairs >= ReportedHabitPairs) continue;
             // The debits of that amount there, chained within the window (day 1, 3 and 6 are one group) over all the
             // history, so the key (its first booking) stays the same from day to day: one alert per group, with the
@@ -159,7 +170,8 @@ public sealed class AlertService(
             if (same.Count < 2) continue;
             var days = same.Select(o => o.BookingDate).Distinct().Select(Day).ToList();
             var when = days.Count == 1 ? $"am {days[0]}" : $"am {string.Join(", ", days[..^1])} und {days[^1]}";
-            await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
+            // The count in the key: a group that grows by another debit is reported again, with the new count.
+            await notifications.NotifyAsync($"duplicate:{same.Min(o => o.Id)}:{same.Count}", same.Count == 2 ? "Doppelte Abbuchung?" : "Mehrfache Abbuchung?",
                 $"{same.Count} × {Money(d.Minor)} an {d.Label} {when}. Bitte prüfen.", Search(d.Label), ct);
         }
     }
@@ -190,13 +202,20 @@ public sealed class AlertService(
         var budget = category.BudgetMinor!.Value;
         var share = spent * 100 / budget;
         var monthName = month.ToString("MMMM", Culture);
-        if (share >= 100)
+        // Exceeded means more than the budget: a rent of exactly the budget is no news.
+        if (spent > budget)
             await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:100", $"Budget überschritten: {category.Name}",
                 $"{Money(spent)} von {Money(budget)} im {monthName}, {Money(spent - budget)} darüber.", "/", ct);
         else if (share >= 80 && isCurrent && !await db.Notifications.AnyAsync(n => n.Key == $"budget:{category.Id}:{month:yyyy-MM}:100", ct))
             await notifications.NotifyAsync($"budget:{category.Id}:{month:yyyy-MM}:80", $"Budget fast ausgeschöpft: {category.Name}",
-                $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
+                spent == budget
+                    ? $"{Money(spent)} von {Money(budget)} im {monthName}: ganz ausgeschöpft."
+                    : $"{Money(spent)} von {Money(budget)} im {monthName} ({share} %), noch {Money(budget - spent)}.", "/", ct);
     }
+
+    /// <summary>Booked before, or the same day and stored before (a deposit and the first instalment on one day).</summary>
+    private static bool Earlier(Debit h, Debit d) =>
+        h.Id != d.Id && (h.BookingDate < d.BookingDate || (h.BookingDate == d.BookingDate && h.Id < d.Id));
 
     /// <summary>Debits split into groups whose neighbours are at most <see cref="DuplicateWindowDays"/> apart.</summary>
     private static List<List<Debit>> Groups(IEnumerable<Debit> debits)

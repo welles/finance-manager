@@ -71,7 +71,7 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         var n = Assert.Single(await Notifications());
-        Assert.Equal(($"duplicate:{first}", "Doppelte Abbuchung?"), (n.Key, n.Title));
+        Assert.Equal(($"duplicate:{first}:2", "Doppelte Abbuchung?"), (n.Key, n.Title));
         Assert.Equal("2 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen.", n.Body);
     }
 
@@ -86,7 +86,7 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         var n = Assert.Single(await Notifications());
-        Assert.Equal(($"duplicate:{first}", "Mehrfache Abbuchung?", "3 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen."),
+        Assert.Equal(($"duplicate:{first}:3", "Mehrfache Abbuchung?", "3 × 49,99 € an Zalando am 11. Juni und 12. Juni. Bitte prüfen."),
             (n.Key, n.Title, n.Body));
     }
 
@@ -169,7 +169,7 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         var n = Assert.Single(await Notifications());
-        Assert.Equal(($"duplicate:{first}", "3 × 49,99 € an Zalando am 4. Juni, 6. Juni und 9. Juni. Bitte prüfen."), (n.Key, n.Body));
+        Assert.Equal(($"duplicate:{first}:3", "3 × 49,99 € an Zalando am 4. Juni, 6. Juni und 9. Juni. Bitte prüfen."), (n.Key, n.Body));
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class AlertTests : IAsyncDisposable
         await Alerts.CheckAsync();
 
         var n = Assert.Single(await Notifications());
-        Assert.Equal(($"duplicate:{first}", "Doppelte Abbuchung?"), (n.Key, n.Title));
+        Assert.Equal(($"duplicate:{first}:2", "Doppelte Abbuchung?"), (n.Key, n.Title));
     }
 
     [Fact]
@@ -292,14 +292,14 @@ public sealed class AlertTests : IAsyncDisposable
         await Add("Shop", 49_99, "2026-03-11", LongAgo);
         var april = await Add("Shop", 49_99, "2026-04-10", LongAgo);
         await Add("Shop", 49_99, "2026-04-11", LongAgo);
-        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{march}", "Doppelte Abbuchung?", "…", null);
-        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{april}", "Doppelte Abbuchung?", "…", null);
+        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{march}:2", "Doppelte Abbuchung?", "…", null);
+        await _server.Get<NotificationService>().NotifyAsync($"duplicate:{april}:2", "Doppelte Abbuchung?", "…", null);
         var june = await Add("Shop", 49_99, "2026-06-12", Now);
         await Add("Shop", 49_99, "2026-06-13", Now);
 
         await Alerts.CheckAsync();
 
-        Assert.Contains(await Notifications(), n => n.Key == $"duplicate:{june}");
+        Assert.Contains(await Notifications(), n => n.Key == $"duplicate:{june}:2");
     }
 
     [Fact]
@@ -410,6 +410,58 @@ public sealed class AlertTests : IAsyncDisposable
         var html = WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync(url));
 
         Assert.Contains("-600,00 €", html);
+    }
+
+    [Fact]
+    public async Task Spending_exactly_the_budget_is_no_excess()
+    {
+        await Seed();
+        var home = await Budget("Wohnen", 900m);
+        await Add("Vermieter", 900_00, "2026-06-01", LongAgo, home);
+
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("Budget fast ausgeschöpft: Wohnen", "900,00 € von 900,00 € im Juni: ganz ausgeschöpft."), (n.Title, n.Body));
+    }
+
+    [Fact]
+    public async Task A_group_that_grows_is_reported_again_with_the_new_count()
+    {
+        await Seed();
+        await Add("Zalando", 49_99, "2026-06-11", Now);
+        await Add("Zalando", 49_99, "2026-06-12", Now);
+        await Alerts.CheckAsync();
+        await Add("Zalando", 49_99, "2026-06-13", Now);
+        await Alerts.CheckAsync();
+
+        Assert.Equal(["3 × 49,99 €", "2 × 49,99 €"], (await Notifications()).Select(n => n.Body[..11]));
+    }
+
+    [Fact]
+    public async Task Card_payments_with_changing_numbers_are_named_and_linked_by_what_they_share()
+    {
+        await Seed();
+        await Add("REWE SAGT DANKE 4711", 49_99, "2026-06-11", Now);
+        await Add("REWE SAGT DANKE 4712", 49_99, "2026-06-12", Now);
+        await Alerts.CheckAsync();
+
+        var n = Assert.Single(await Notifications());
+        Assert.Equal(("2 × 49,99 € an REWE SAGT DANKE am 11. Juni und 12. Juni. Bitte prüfen.", "/transactions?q=REWE%20SAGT%20DANKE"),
+            (n.Body, n.Url));
+        Assert.Equal(2, (await _server.Get<TransactionQueries>().SearchAsync("REWE SAGT DANKE", 0, 10)).Count);
+    }
+
+    [Fact]
+    public async Task Two_large_payments_on_the_first_day_are_one_first_payment()
+    {
+        await Seed();
+        var deposit = await Add("Autohaus", 600_00, "2026-06-14", Now);
+        await Add("Autohaus", 900_00, "2026-06-14", Now);
+
+        await Alerts.CheckAsync();
+
+        Assert.Equal($"unusual:{deposit}", Assert.Single(await Notifications(), n => n.Title == "Große Ausgabe").Key);
     }
 
     [Fact]
