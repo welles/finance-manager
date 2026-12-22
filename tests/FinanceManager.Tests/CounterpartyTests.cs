@@ -251,6 +251,15 @@ public sealed class CounterpartyTests : IAsyncDisposable
         await Run();
 
         foreach (var booking in new[] { a, b, c }) Assert.Equal("Rewe", await Shown(booking));
+
+        // And back again, also by way of a third name.
+        await Names.RenameCounterpartyAsync(edeka, "Supermarkt", false);
+        await Names.RenameCounterpartyAsync(edeka, "Rewe", false);
+        await Names.RenameCounterpartyAsync(edeka, "Edeka", false);
+        _model.Names["R MARKT"] = new("Rewe", false, "", true);
+        var d = await Add("R MARKT", -7_00);
+        await Run();
+        Assert.Equal("Edeka", await Shown(d));
     }
 
     [Fact]
