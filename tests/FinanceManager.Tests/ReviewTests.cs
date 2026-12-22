@@ -202,6 +202,71 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_guess_beside_a_booking_no_category_fits_makes_no_rule()
+    {
+        _classifier.ByCounterparty["AMAZON"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("AMAZON", -20_00);
+        await Run();
+        _classifier.ByCounterparty["AMAZON"] = ICategoryClassifier.Unclear;
+        var unclear = await Add("AMAZON", -8_00);
+        await Run();
+        var items = (await Review.GetAsync()).Categories;
+        Assert.Equal(2, items.Count);
+
+        var guess = items.Single(i => i.Latest.CategoryId is not null);
+        Assert.False(guess.GoesForAll(guess.Latest.CategoryId));
+        await Review.AnswerAsync(guess, guess.Latest.CategoryId);
+
+        Assert.Equal(CategorySource.Unclear, (await Get(unclear)).CategorySource);
+        Assert.Single((await Review.GetAsync()).Categories);
+    }
+
+    [Fact]
+    public async Task A_failed_answer_leaves_the_question_open()
+    {
+        _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("Bastelbude", -20_00);
+        await Run();
+        var item = Assert.Single((await Review.GetAsync()).Categories);
+
+        // A category deleted meanwhile.
+        await Assert.ThrowsAsync<DbUpdateException>(() => Review.AnswerAsync(item, 9999));
+
+        Assert.Single((await Review.GetAsync()).Categories);
+    }
+
+    [Fact]
+    public async Task Confirming_a_name_does_not_override_a_payment_service_found_meanwhile()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        await Add("XY 77", -3_00);
+        await Run();
+        var item = Assert.Single((await Review.GetAsync()).Names);
+        _names.Names["XY 78"] = new("Shop B", false, "", true, ViaService: true);
+        var other = await Add("XY 78", -4_00);
+        await Run();
+
+        await Review.ConfirmAsync(item);
+
+        Assert.Equal("Shop B", (await Get(other)).ShownName);
+        Assert.False(await _server.Get<NameService>().GoesForAllAsync("xy"));
+        Assert.Empty((await Review.GetAsync()).Names);
+    }
+
+    [Fact]
+    public async Task A_known_spelling_is_no_question()
+    {
+        _names.Names["ALDI"] = new("Aldi", false, "", true);
+        var id = await Add("ALDI", -3_00);
+        await Run();
+        // As stored before, when an unsure purpose was marked as well.
+        await using (var db = _server.Db())
+            await db.Transactions.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingUnsure, true));
+
+        Assert.Empty((await Review.GetAsync()).Names);
+    }
+
+    [Fact]
     public async Task A_guess_is_settled_once_Claude_knows_the_spelling()
     {
         _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);

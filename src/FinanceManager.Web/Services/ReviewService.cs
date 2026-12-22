@@ -30,6 +30,9 @@ public sealed record ReviewItems(IReadOnlyList<NameReview> Names, IReadOnlyList<
 /// <summary>What Claude was not sure about, one question per spelling, and the user's answers.</summary>
 public sealed class ReviewService
 {
+    /// <summary>Among <see cref="CategoryReview.Others"/>: bookings Claude found no category for.</summary>
+    private const int NoCategory = 0;
+
     private static readonly TimeSpan SharedFor = TimeSpan.FromMinutes(1);
 
     private readonly IDbContextFactory<AppDbContext> dbFactory;
@@ -77,11 +80,16 @@ public sealed class ReviewService
         var subscriptions = (await recurring.FindAsync(ct)).Where(p => p.Guess is not null).ToList();
         if (open.Count == 0) return new ReviewItems([], [], subscriptions);
 
-        var services = await db.CounterpartyAliases.Where(a => a.CounterpartyId == null).Select(a => a.Key).ToHashSetAsync(ct);
+        var aliases = await db.CounterpartyAliases.AsNoTracking().Select(a => new { a.Key, IsService = a.CounterpartyId == null }).ToListAsync(ct);
+        var services = aliases.Where(a => a.IsService).Select(a => a.Key).ToHashSet();
+        var known = aliases.Where(a => !a.IsService).Select(a => a.Key).ToHashSet();
         // Null where the spelling says nothing about who it is: each booking is a question of its own.
         string? Spelling(Transaction t) => CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key) && !services.Contains(key) ? key : null;
 
-        var unsure = open.Where(t => t.NamingUnsure).GroupBy(t => Spelling(t) ?? $"id:{t.Id}").Select(g => g.ToList()).ToList();
+        var unsure = open.Where(t => t.NamingUnsure
+                // Who a known spelling is, is no question.
+                && !(CounterpartyKey.For(t) is { } key && known.Contains(key)))
+            .GroupBy(t => Spelling(t) ?? $"id:{t.Id}").Select(g => g.ToList()).ToList();
         var guessed = unsure.Select(g => g[0].CounterpartyId).OfType<int>().ToHashSet();
         var spellings = (await db.Transactions.AsNoTracking().Where(t => t.CounterpartyId != null && guessed.Contains(t.CounterpartyId.Value) && t.CounterpartyName != null)
                 .Select(t => new { t.CounterpartyId, Name = t.CounterpartyName! }).Distinct().ToListAsync(ct))
@@ -100,11 +108,10 @@ public sealed class ReviewService
         var categoryItems = unsorted.GroupBy(t => (Spelling(t) ?? $"id:{t.Id}", t.AmountMinor > 0, t.CategoryId)).Select(g => g.ToList())
             .Select(g => new CategoryReview(g[0], g.Select(t => t.Id).ToList(), Spelling(g[0]) is not null,
                 sorted![(CounterpartyKey.For(g[0]), g[0].AmountMinor > 0)].ToHashSet())).ToList();
-        // Several guesses for one spelling are several kinds as well.
-        var kinds = categoryItems.Where(c => c.Latest.CategoryId is not null)
-            .ToLookup(c => (CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0), c => c.Latest.CategoryId!.Value);
+        // Several guesses for one spelling are several kinds as well, and so are bookings no category fits.
+        var kinds = categoryItems.ToLookup(c => (CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0), c => c.Latest.CategoryId ?? NoCategory);
         categoryItems = categoryItems.Select(c => c with { Others = c.Others
-            .Union(kinds[(CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0)].Where(k => k != c.Latest.CategoryId)).ToHashSet() }).ToList();
+            .Union(kinds[(CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0)].Where(k => k != (c.Latest.CategoryId ?? NoCategory))).ToHashSet() }).ToList();
         return new ReviewItems(nameItems, categoryItems, subscriptions);
     }
 
@@ -117,18 +124,14 @@ public sealed class ReviewService
 
     private async Task AnswerAsync(NameReview item, string? name, CancellationToken ct)
     {
-        if (item.GoesForAll && name is not null) await names.SaveAsync(item.Latest.Id, name, null, forAll: true, ct);
+        // Asked again: Claude may have recognised a payment service since the page was read.
+        if (name is not null && await names.GoesForAllAsync(CounterpartyKey.For(item.Latest), ct)) await names.SaveAsync(item.Latest.Id, name, null, forAll: true, ct);
         else
             foreach (var id in item.Ids) await names.SaveAsync(id, name, null, ct: ct);
     }
 
-    public async Task AnswerAsync(CategoryReview item, int? categoryId, CancellationToken ct = default)
-    {
-        var answered = await categories.AnswerAsync(item.Ids, categoryId, ct);
-        // No rule from a page that was out of date: the user decided otherwise meanwhile.
-        if (item.GoesForAll(categoryId) && answered.Count == item.Ids.Count)
-            await categories.SetCategoryAsync(answered[0], categoryId, remember: true, ct);
-    }
+    public Task AnswerAsync(CategoryReview item, int? categoryId, CancellationToken ct = default) =>
+        categories.AnswerAsync(item.Ids, categoryId, item.GoesForAll(categoryId), ct);
 
     public Task AnswerAsync(RecurringPayment payment, string name, CancellationToken ct = default) => names.RenameSubscriptionAsync(payment, name, ct);
 }
