@@ -124,8 +124,10 @@ public sealed class ReviewService
 
     public async Task AnswerAsync(CategoryReview item, int? categoryId, CancellationToken ct = default)
     {
-        if (item.GoesForAll(categoryId)) await categories.SetCategoryAsync(item.Latest.Id, categoryId, remember: true, ct);
-        else await categories.AnswerAsync(item.Ids, categoryId, ct);
+        var answered = await categories.AnswerAsync(item.Ids, categoryId, ct);
+        // No rule from a page that was out of date: the user decided otherwise meanwhile.
+        if (item.GoesForAll(categoryId) && answered.Count == item.Ids.Count)
+            await categories.SetCategoryAsync(answered[0], categoryId, remember: true, ct);
     }
 
     public Task AnswerAsync(RecurringPayment payment, string name, CancellationToken ct = default) => names.RenameSubscriptionAsync(payment, name, ct);

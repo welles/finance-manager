@@ -185,6 +185,39 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_answer_from_an_outdated_page_neither_replaces_a_choice_nor_makes_a_rule()
+    {
+        _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
+        var id = await Add("Bastelbude", -20_00);
+        await Run();
+        var item = Assert.Single((await Review.GetAsync()).Categories);
+        var leisure = await Category("Freizeit & Reisen");
+        await _server.Get<CategoryService>().SetCategoryAsync(id, leisure, remember: false);
+
+        await Review.AnswerAsync(item, item.Latest.CategoryId);
+
+        Assert.Equal(leisure, (await Get(id)).CategoryId);
+        await using var db = _server.Db();
+        Assert.Empty(await db.CategoryRules.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_guess_is_settled_once_Claude_knows_the_spelling()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        _names.Names["XY 79"] = new("Späti", false, "", true);
+        var guess = await Add("XY 77", -3_00);
+        await Run();
+        Assert.Single((await Review.GetAsync()).Names);
+        await Add("XY 79", -4_00);
+
+        await Run();
+
+        Assert.Empty((await Review.GetAsync()).Names);
+        Assert.Equal("Späti", (await Get(guess)).ShownName);
+    }
+
+    [Fact]
     public async Task Pages_and_menus_share_one_reading_until_something_changes()
     {
         _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
