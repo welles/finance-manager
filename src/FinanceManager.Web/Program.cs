@@ -43,6 +43,9 @@ builder.Services.AddSingleton<AlertService>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.ReportQueries>();
 builder.Services.AddSingleton<FinanceManager.Web.Services.IReportWriter, FinanceManager.Web.Services.ClaudeReportWriter>();
 builder.Services.AddSingleton<ReportService>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Chat.ChatTools>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Chat.IChatModel, FinanceManager.Web.Services.Chat.ClaudeChatModel>();
+builder.Services.AddSingleton<FinanceManager.Web.Services.Chat.ChatService>();
 builder.Services.AddCloudflareAccess(builder.Configuration);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices(o =>
