@@ -178,11 +178,16 @@ public sealed class PictureTests : IAsyncDisposable
             await Painter.RunAsync();
             Assert.Equal(before + 1, _model.Drawn.Count);
         }
-        _server.Time.Advance(TimeSpan.FromDays(30));
+        _server.Time.Advance(PicturePainter.GiveUpFor - TimeSpan.FromMinutes(1));
         await Painter.RunAsync();
 
         Assert.Equal(PicturePainter.MaxAttempts, _model.Drawn.Count);
         Assert.Null(Book.Find(PictureKind.Category, "Wohnen"));
+
+        // Weeks later once more.
+        _model.Unusable.Clear();
+        _server.Time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await Painter.RunAsync());
     }
 
     [Fact]
@@ -242,6 +247,66 @@ public sealed class PictureTests : IAsyncDisposable
         await Add("Neu", "Neu");
         Assert.Equal(0, await Painter.RunAsync());
         Assert.DoesNotContain("neu zeichnen", await Page("/settings"));
+    }
+
+    [Fact]
+    public async Task Motifs_nobody_answers_for_wait_longer_each_time_and_do_not_hold_up_the_drawings()
+    {
+        await OnlyCategories("Wohnen");
+        foreach (var i in Enumerable.Range(0, 8))
+        {
+            _model.Unanswerable.Add($"Zweck {i}");
+            await Add("Rewe", $"Zweck {i}");
+        }
+        Assert.Equal(2, await Painter.RunAsync());
+        var once = _model.Asked.Count;
+
+        await Painter.RunAsync();
+        Assert.Equal(once, _model.Asked.Count);
+        _server.Time.Advance(PicturePainter.RetryAfter);
+        await Painter.RunAsync();
+        Assert.Equal(2 * once, _model.Asked.Count);
+        _server.Time.Advance(PicturePainter.RetryAfter);
+        await Painter.RunAsync();
+        Assert.Equal(2 * once, _model.Asked.Count);
+
+        _model.Unanswerable.Clear();
+        _server.Time.Advance(PicturePainter.RetryAfter);
+        await Painter.RunAsync();
+        Assert.Equal(2 * once + 1, _model.Asked.Count);
+    }
+
+    [Fact]
+    public async Task A_wish_is_served_also_when_no_booking_shows_the_picture_any_more()
+    {
+        await OnlyCategories("Wohnen");
+        var id = await Add("Rewe", null);
+        await Painter.RunAsync();
+        await using (var db = _server.Db()) await db.Transactions.Where(t => t.Id == id).ExecuteDeleteAsync();
+
+        await _server.Get<PictureService>().RedrawAsync(PictureKind.Counterparty, "Rewe");
+        await Painter.RunAsync();
+
+        Assert.False(Book.Find(PictureKind.Counterparty, "Rewe")!.Redrawing);
+    }
+
+    [Theory]
+    [InlineData("true", "50", true)]
+    [InlineData("true", "0", false)]
+    [InlineData("false", "50", false)]
+    public async Task Another_drawing_is_offered_only_where_one_will_come(string sync, string perDay, bool offered)
+    {
+        await using var server = Server(new Dictionary<string, string> { ["FinanceManager:Sync:Enabled"] = sync, ["Anthropic:PicturesPerDay"] = perDay });
+        await using (var db = server.Db())
+        {
+            db.Pictures.Add(new Picture { Kind = PictureKind.Category, Subject = "wohnen", Svg = IconSvgTests.Small, Version = 1 });
+            await db.SaveChangesAsync();
+        }
+        await server.Get<PictureService>().ReloadAsync();
+
+        var html = WebUtility.HtmlDecode(await server.CreateClient().GetStringAsync("/settings"));
+
+        Assert.Equal(offered, html.Contains("Piktogramm neu zeichnen"));
     }
 
     [Fact]
