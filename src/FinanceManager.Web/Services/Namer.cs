@@ -76,8 +76,8 @@ public sealed class Namer(
     /// <param name="written">Told after each batch, so that a run cut off later still counts it.</param>
     private async Task NameBookingsAsync(AppDbContext db, DateOnly? start, Action<int> written, CancellationToken ct)
     {
-        var open = await db.Transactions.From(start).AsNoTracking()
-            .Where(t => !t.NamingDone && t.TransferAccountId == null && t.Status == TransactionStatus.Booked)
+        var open = await Open(db).From(start).AsNoTracking()
+            .Where(t => t.Status == TransactionStatus.Booked)
             .OrderByDescending(t => t.BookingDate).Take(options.Value.MaxPerRun)
             .Select(t => new { t.Id, t.AmountMinor, t.CounterpartyName, t.CounterpartyIban, t.RemittanceInformation, t.BankTransactionCode })
             .ToListAsync(ct);
@@ -129,6 +129,8 @@ public sealed class Namer(
             await names.WriteLock.WaitAsync(ct);
             try
             {
+                // What the user corrected while Claude was asked counts, not what an earlier batch loaded.
+                db.ChangeTracker.Clear();
                 foreach (var id in batch.Except(again))
                     await StoreAsync(db, id, keys[id], answers.GetValueOrDefault(id) ?? new BookingName("", false, "", true), ct);
             }
@@ -145,7 +147,7 @@ public sealed class Namer(
     private async Task StoreAsync(AppDbContext db, int id, string? key, BookingName answer, CancellationToken ct)
     {
         // Corrected while Claude was asked: its answer must not even leave a counterparty behind.
-        if (!await Open(db).AnyAsync(t => t.Id == id && !(t.NameByUser && t.PurposeByUser), ct)) return;
+        if (!await Open(db).AnyAsync(t => t.Id == id, ct)) return;
         var alias = key is null ? null : await db.CounterpartyAliases.SingleOrDefaultAsync(a => a.Key == key, ct);
         // Behind a payment service every booking may be another merchant: its spelling says nothing. Also when it was
         // taken for a merchant before, unless the user said so.
@@ -173,8 +175,9 @@ public sealed class Namer(
             .SetProperty(t => t.NamingUnsure, t => !t.NameByUser && !answer.Sure).SetProperty(t => t.NamingDone, true), ct);
     }
 
-    /// <summary>Still to be named, and not found to be a transfer meanwhile.</summary>
-    private static IQueryable<Transaction> Open(AppDbContext db) => db.Transactions.Where(t => !t.NamingDone && t.TransferAccountId == null);
+    /// <summary>Still to be named: no transfer, and not both names entered by the user (also meanwhile).</summary>
+    private static IQueryable<Transaction> Open(AppDbContext db) =>
+        db.Transactions.Where(t => !t.NamingDone && t.TransferAccountId == null && !(t.NameByUser && t.PurposeByUser));
 
     /// <summary>Asks for the names of new recurring payments, and keeps the known ones on their bookings and amounts.</summary>
     private async Task<int> NameSubscriptionsAsync(AppDbContext db, CancellationToken ct)
@@ -184,6 +187,7 @@ public sealed class Namer(
         var open = payments.Where(p => !asked.ContainsKey(p)).ToList();
         if (model.IsConfigured && open.Count > 0) await AskSubscriptionsAsync(db, open, ct);
         var changed = 0;
+        db.ChangeTracker.Clear(); // renamed by the user meanwhile
         foreach (var (payment, name) in RecurringPayments.Match(payments, await db.SubscriptionNames.ToListAsync(ct)))
         {
             name.AmountMinor = payment.LastMinor;

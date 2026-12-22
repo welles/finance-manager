@@ -140,6 +140,8 @@ public sealed class NamingTests : IAsyncDisposable
         Assert.Equal(("Aldi Süd", "Getränke"), ((await Get(id)).ShownName, (await Get(id)).ShownPurpose));
         await using var db = _server.Db();
         Assert.Equal("Aldi Süd", (await db.Counterparties.SingleAsync()).Name);
+        await Namer.RunAsync();
+        Assert.Single(_model.Requests); // nothing left to ask
     }
 
     [Fact]
@@ -263,6 +265,30 @@ public sealed class NamingTests : IAsyncDisposable
 
         Assert.Equal(("Edeka", "Grillen"), ((await Get(purpose)).ShownName, (await Get(purpose)).ShownPurpose));
         Assert.Equal(("REWE City", "Einkauf"), ((await Get(name)).ShownName, (await Get(name)).ShownPurpose));
+    }
+
+    [Fact]
+    public async Task A_correction_between_two_batches_counts_for_the_second()
+    {
+        _model.Names["EDEKA"] = new("Edeka Müller", false, "Einkauf", true);
+        var batch = new ClaudeOptions().BatchSize;
+        var ids = new List<int>();
+        for (var i = 0; i <= batch; i++) ids.Add(await Add("EDEKA", $"K{i}", -10_00));
+        _model.WhileAsking = async () =>
+        {
+            if (_model.Requests.Count != 2) return;
+            var named = _model.Requests[0][0].Id;
+            await Names.SaveAsync(named, "Edeka", null);
+            _model.Names["EDEKA"] = new("Shop", false, "Einkauf", true, ViaService: true);
+        };
+
+        await Namer.RunAsync();
+
+        Assert.Equal(2, _model.Requests.Count);
+        await using var db = _server.Db();
+        Assert.Equal("Edeka", (await db.Counterparties.SingleAsync()).Name);
+        Assert.Equal(ids.Count, await db.Transactions.CountAsync(t => t.Counterparty!.Name == "Edeka" && t.NamingDone));
+        Assert.True((await db.CounterpartyAliases.SingleAsync()).ByUser);
     }
 
     [Fact]
