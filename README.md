@@ -46,8 +46,9 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
       date or former price, also in the chat and the report, and the comparison in an alert may lie before it)
 - [x] **Readable names**: after every sync Claude names who a booking was with (one counterparty for all spellings and
       IBANs, e.g. all EDEKA markets; the merchant behind PayPal and the like) and what for, and what a recurring payment
-      is for. Known spellings get their counterparty at once, Claude then adds the purpose. The bank's texts stay stored and searchable, rules and detections work on
-      them; corrections (booking dialog, *Fixkosten*) are never overwritten
+      is for. Known spellings get their counterparty at once, Claude then adds the purpose. The bank's
+      texts stay stored and searchable, rules and detections work on them (alerts also compare all spellings of a
+      counterparty); corrections (booking dialog, *Fixkosten*) are never overwritten
 - [x] **Phase 5 – Monitoring and assistant**: push alerts after every sync for new bookings only, each switchable in the
       settings (done: unusual amounts or a large first payment, budgets at 80 % and 100 %, price increases, possible
       duplicate debits); monthly report from the 3rd on (after a sync that day, once the month is sorted): Claude writes
