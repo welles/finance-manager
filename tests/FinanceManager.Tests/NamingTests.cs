@@ -31,6 +31,7 @@ public sealed class FakeNamingModel : INamingModel
     public Task<IReadOnlyDictionary<int, SubscriptionTitle>> NameSubscriptionsAsync(IReadOnlyList<SubscriptionItem> items, CancellationToken ct)
     {
         SubscriptionRequests.Add(items);
+        if (items.Any(i => Unanswerable.Contains(i.Counterparty))) throw new ClassifierAnswerException("declined");
         return Task.FromResult<IReadOnlyDictionary<int, SubscriptionTitle>>(
             items.Where(i => Titles.ContainsKey(i.Counterparty)).ToDictionary(i => i.Id, i => Titles[i.Counterparty]));
     }
@@ -155,6 +156,77 @@ public sealed class NamingTests : IAsyncDisposable
 
         Assert.Equal(("BAD", "Rewe"), ((await Get(bad)).ShownName, (await Get(good)).ShownName));
         Assert.Equal(requests, _model.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task A_lone_failure_is_given_up_only_once_Claude_is_known_to_work(bool answeredBefore, int requests)
+    {
+        if (answeredBefore)
+        {
+            await using var db = _server.Db();
+            db.Settings.Add(new AppSetting { Key = Categorizer.AnsweredKey, Value = new ClaudeOptions().Model });
+            await db.SaveChangesAsync();
+        }
+        _model.Unanswerable.Add("BAD");
+        await Add("BAD", null, -10_00);
+
+        await Namer.RunAsync();
+        await Namer.RunAsync();
+
+        Assert.Equal(requests, _model.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_recurring_payment_Claude_cannot_name_is_asked_once_and_can_be_named_by_the_user()
+    {
+        _model.Unanswerable.Add("BAD");
+        _model.Titles["Netflix"] = new("Netflix-Abo", "");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" })
+            foreach (var name in new[] { "BAD", "Netflix", "Strom" }) await Add(name, null, -18_00, date);
+        await Namer.RunAsync();
+        var requests = _model.SubscriptionRequests.Count;
+        await Namer.RunAsync();
+
+        Assert.Equal(requests, _model.SubscriptionRequests.Count);
+        var payments = await _server.Get<RecurringPayments>().FindAsync();
+        Assert.Equal(["BAD", "Netflix-Abo", "Strom"], payments.Select(p => p.ShownTitle).Order());
+
+        await Names.RenameSubscriptionAsync(payments.Single(p => p.Label == "Strom"), "Stromabschlag");
+        Assert.Contains("Stromabschlag", (await _server.Get<RecurringPayments>().FindAsync()).Select(p => p.Title));
+    }
+
+    [Fact]
+    public async Task Only_what_the_user_changed_is_saved()
+    {
+        _model.Names["REWE 1"] = new("Rewe", false, "Einkauf", true);
+        var a = await Add("REWE 1", "K1", -10_00);
+        var b = await Add("REWE 1", "K2", -10_00);
+        await Namer.RunAsync();
+
+        await Names.SaveAsync(a, null, "Getränke");
+        await Names.SaveAsync(b, "REWE City", null);
+
+        Assert.Equal(("REWE City", "Getränke"), ((await Get(a)).ShownName, (await Get(a)).ShownPurpose));
+        Assert.Equal(("REWE City", "Einkauf"), ((await Get(b)).ShownName, (await Get(b)).ShownPurpose));
+        await Names.SaveAsync(b, "", "");
+        Assert.Equal(("REWE 1", "K2"), ((await Get(b)).ShownName, (await Get(b)).ShownPurpose));
+    }
+
+    [Fact]
+    public async Task Counterparties_nothing_goes_by_are_removed()
+    {
+        _model.Names["XY"] = new("Vermutung", false, "", false);
+        var id = await Add("XY", null, -10_00);
+        await Namer.RunAsync();
+        await using (var db = _server.Db())
+            await db.Transactions.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CounterpartyId, (int?)null));
+
+        await Namer.RunAsync();
+
+        await using var after = _server.Db();
+        Assert.Empty(await after.Counterparties.ToListAsync());
     }
 
     [Fact]

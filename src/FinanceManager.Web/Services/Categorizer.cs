@@ -149,7 +149,7 @@ public sealed class Categorizer(
     public const string RunningError = "Die Zuordnung läuft gerade schon; neue Buchungen folgen danach.";
 
     /// <summary>Setting: the model that gave usable answers before.</summary>
-    private const string AnsweredKey = "claude-answered-model";
+    internal const string AnsweredKey = "claude-answered-model";
 
     /// <summary>Written only where the booking is still open: not chosen by the user, no transfer meanwhile.</summary>
     private static IQueryable<Transaction> Still(AppDbContext db, int id) =>

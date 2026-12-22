@@ -69,6 +69,10 @@
     private string? _name;
     private string? _purpose;
 
+    /// <summary>Null for a field left as it was: Claude may have named the booking while the dialog was open.</summary>
+    private static string? Changed(string? entered, string? shown) =>
+        (entered?.Trim() ?? "") == (shown?.Trim() ?? "") ? null : entered?.Trim() ?? "";
+
     protected override async Task OnInitializedAsync()
     {
         _categories = await Categories.GetCategoriesAsync();
@@ -85,9 +89,10 @@
         _busy = true;
         try
         {
-            var renamed = _name?.Trim() != (Transaction.Counterparty?.Name ?? Transaction.CounterpartyName)?.Trim()
-                || _purpose?.Trim() != Transaction.ShownPurpose?.Trim();
-            if (renamed) await Names.SaveAsync(Transaction.Id, _name, _purpose);
+            var name = Changed(_name, Transaction.Counterparty?.Name ?? Transaction.CounterpartyName);
+            var purpose = Changed(_purpose, Transaction.ShownPurpose);
+            var renamed = name is not null || purpose is not null;
+            if (renamed) await Names.SaveAsync(Transaction.Id, name, purpose);
             // Only the names corrected: that is no choice of a category.
             if (!renamed || _remember || _categoryId != Transaction.CategoryId)
                 await Categories.SetCategoryAsync(Transaction.Id, _categoryId, _remember);
