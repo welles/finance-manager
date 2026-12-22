@@ -53,4 +53,7 @@ public static class StartDate
 
     /// <summary>Whether the month has bookings to show: the start date lies in it or before.</summary>
     public static bool Covers(this DateOnly? start, DateOnly month) => start is not { } s || month >= new DateOnly(s.Year, s.Month, 1);
+
+    /// <summary>Whether all of the month is shown: one the start date cuts into is no fair comparison.</summary>
+    public static bool CoversAll(this DateOnly? start, DateOnly month) => start is not { } s || month >= s;
 }

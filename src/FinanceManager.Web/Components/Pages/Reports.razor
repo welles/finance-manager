@@ -7,6 +7,7 @@
 @inject ReportService Service
 @inject ReportQueries Queries
 @inject IReportWriter Writer
+@inject CategoryService Categories
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @implements IDisposable
@@ -164,7 +165,11 @@ else
     private bool _writing;
     private string? _error;
 
-    protected override void OnInitialized() => Service.Changed += OnChanged;
+    protected override void OnInitialized()
+    {
+        Service.Changed += OnChanged;
+        Categories.Changed += OnChanged;
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -215,9 +220,16 @@ else
 
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
+        // The start date may have moved: other months to choose from.
+        _months = await Service.GetMonthsAsync();
+        if (!_months.Contains(_month)) _month = _months.FirstOrDefault();
         await LoadAsync();
         StateHasChanged();
     });
 
-    public void Dispose() => Service.Changed -= OnChanged;
+    public void Dispose()
+    {
+        Service.Changed -= OnChanged;
+        Categories.Changed -= OnChanged;
+    }
 }

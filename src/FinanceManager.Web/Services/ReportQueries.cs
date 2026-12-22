@@ -59,7 +59,7 @@ public sealed class ReportQueries(IDbContextFactory<AppDbContext> dbFactory, Das
             .Where(t => t.TransferAccountId == null && t.BookingDate >= trendFrom && t.BookingDate < month)
             .Select(t => new { t.BookingDate, t.AmountMinor }).ToListAsync(ct);
         var before = Enumerable.Range(0, TrendMonths).Select(i => trendFrom.AddMonths(i))
-            .Where(m => firstBooking is { } f && m >= new DateOnly(f.Year, f.Month, 1))
+            .Where(m => firstBooking is { } f && m >= new DateOnly(f.Year, f.Month, 1) && start.CoversAll(m))
             .Select(m =>
             {
                 var inMonth = earlier.Where(b => b.BookingDate >= m && b.BookingDate < m.AddMonths(1)).ToList();

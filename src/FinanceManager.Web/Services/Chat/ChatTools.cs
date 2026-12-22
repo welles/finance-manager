@@ -65,7 +65,8 @@ public sealed class ChatTools(IDbContextFactory<AppDbContext> dbFactory, Recurri
         new("list_categories", "The categories with their description and monthly budget.", new Dictionary<string, JsonElement>(), []),
         new("recurring_payments",
             "Payments that come back at a steady interval (rent, insurance, subscriptions): last amount, interval, next " +
-            "expected date, and the price before when it went up recently.",
+            "expected date, and the price before when it went up recently. " +
+            "Recognised with the whole history, so last_date and price_before may lie before data_starts of the other tools.",
             new Dictionary<string, JsonElement>(), []),
     ];
 

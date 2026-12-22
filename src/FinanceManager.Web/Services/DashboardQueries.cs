@@ -15,7 +15,7 @@ public sealed record MonthFigures(DateOnly Month, decimal Income, decimal Expens
 /// months before (up to three, as far as there is history; none without any).</summary>
 public sealed record CategorySpending(int? CategoryId, string Name, decimal Amount, decimal? Budget, decimal? Average);
 
-/// <param name="HasPrevious">False when the month before lies before the start date: nothing to compare with.</param>
+/// <param name="HasPrevious">False when the month before lies (partly) before the start date: nothing to compare with.</param>
 public sealed record Dashboard(
     DateOnly Month,
     decimal? Total,
@@ -72,7 +72,7 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
         // The average covers only months with history: from the month of the first booking on.
         var firstBooking = await db.Transactions.From(start).Where(t => t.TransferAccountId == null).MinAsync(t => (DateOnly?)t.BookingDate, ct);
         var historyMonths = firstBooking is { } fb
-            ? Enumerable.Range(1, AverageMonths).Count(i => month.AddMonths(-i) >= new DateOnly(fb.Year, fb.Month, 1))
+            ? Enumerable.Range(1, AverageMonths).Count(i => month.AddMonths(-i) >= new DateOnly(fb.Year, fb.Month, 1) && start.CoversAll(month.AddMonths(-i)))
             : 0;
 
         // Spending per category: net of refunds; only what went out on balance.
@@ -96,7 +96,7 @@ public sealed class DashboardQueries(IDbContextFactory<AppDbContext> dbFactory, 
 
         var (total, counted, balance) = await BalanceAsync(db, start > first ? start.Value : first, windowEnd.AddDays(-1) < today ? windowEnd.AddDays(-1) : today, ct);
         return new Dashboard(month, total, Figures(month), Figures(month.AddMonths(-1)), balance, months, spending, counted,
-            start.Covers(month.AddMonths(-1)));
+            start.CoversAll(month.AddMonths(-1)));
     }
 
     /// <summary>The sum of today's balances (accounts in euros that have one) and, per day from <paramref name="from"/>

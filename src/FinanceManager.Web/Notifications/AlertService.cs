@@ -86,7 +86,7 @@ public sealed class AlertService(
         var settled = (await db.Transactions.AsNoTracking().GroupBy(t => t.AccountId)
                 .Select(g => new { Account = g.Key, First = g.Min(t => t.ImportedAt) }).ToListAsync(ct))
             .Where(a => a.First < newSince).Select(a => a.Account).ToHashSet();
-        // Earlier bookings only serve for comparison.
+        // Earlier bookings are no reason for an alert, but serve for comparison (also as the other half of a double debit).
         var start = await db.GetStartDateAsync(ct);
         var catchUpFrom = today.AddDays(-CatchUpDays);
         var fresh = debits.Where(d => d.ImportedAt >= newSince && (start is null || d.BookingDate >= start)

@@ -32,7 +32,10 @@
         try
         {
             await Service.SetAsync(date is { } d ? DateOnly.FromDateTime(d) : null);
-            Snackbar.Add("Gespeichert", Severity.Success);
+            // More bookings than before: sorted after the next sync, or now with the button of the categories.
+            Snackbar.Add(before is not null && (date is null || date < before)
+                ? "Gespeichert. Frühere Buchungen ohne Kategorie werden nach dem nächsten Abruf zugeordnet, oder gleich unter „Kategorien“."
+                : "Gespeichert", Severity.Success);
         }
         catch (Exception e) when (e is ArgumentException or Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
         {
