@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 namespace FinanceManager.Web.Services;
 
 /// <summary>The user's corrections of names, and what they share with <see cref="Namer"/>.</summary>
-public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, CategoryService categories, TimeProvider time)
+public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, CategoryService categories, RecurringPayments recurring,
+    TimeProvider time)
 {
     public const int MaxName = 100;
     public const int MaxPurpose = 200;
@@ -85,6 +86,9 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         if (payment.Counterparty is not { } key || Cut(name, MaxName) is not { } title) return;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var names = await db.SubscriptionNames.Where(s => s.CounterpartyKey == key).ToListAsync(ct);
+        // Claude may have named it since the page was loaded.
+        var ids = payment.Bookings ?? [];
+        payment = (await recurring.FindAsync(ct)).FirstOrDefault(p => p.Counterparty == key && (p.Bookings ?? []).Intersect(ids).Any()) ?? payment;
         // The one it carries now; a second contract at the same counterparty keeps its own.
         var stored = names.Where(s => s.Name == (payment.Title ?? ""))
             .OrderBy(s => Math.Abs(s.AmountMinor - payment.LastMinor)).FirstOrDefault();
@@ -105,7 +109,7 @@ public sealed class NameService(IDbContextFactory<AppDbContext> dbFactory, Categ
         var ids = payment.Bookings ?? [];
         // A single purchase of a similar amount at another merchant behind the same payment service is not part of it.
         return await db.Transactions.From(await db.GetStartDateAsync(ct))
-            .Where(t => ids.Contains(t.Id) && (t.CounterpartyId == null || t.Counterparty!.Name == payment.Label) && !t.PurposeByUser && t.DisplayPurpose != title)
+            .Where(t => ids.Contains(t.Id) && (!payment.Recognised || t.Counterparty!.Name == payment.Label) && !t.PurposeByUser && t.DisplayPurpose != title)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.DisplayPurpose, title), ct);
     }
 

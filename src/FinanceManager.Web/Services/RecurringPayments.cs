@@ -93,7 +93,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var pairs = from p in payments
                     from n in names
                     where n.CounterpartyKey == p.Counterparty && Similar(n.AmountMinor, p.LastMinor)
-                    orderby Math.Abs(n.AmountMinor - p.LastMinor), n.Id
+                    orderby Math.Abs(n.AmountMinor - p.LastMinor), n.ByUser descending, n.Id
                     select (Payment: p, Name: n);
         var result = new Dictionary<RecurringPayment, SubscriptionName>(ReferenceEqualityComparer.Instance);
         var used = new HashSet<int>();
