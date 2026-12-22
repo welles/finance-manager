@@ -51,7 +51,8 @@ public sealed class ReportService(
             // The month's bookings are in once a sync ran on the report day or later.
             var reportDay = new DateOnly(today.Year, today.Month, ReportDay).ToDateTime(TimeOnly.MinValue);
             var due = new DateTimeOffset(reportDay, time.LocalTimeZone.GetUtcOffset(reportDay));
-            var synced = await db.Connections.AsNoTracking().Where(c => c.Status == ConnectionStatus.Active)
+            // Any connection: one that expired after that sync still brought the bookings in.
+            var synced = await db.Connections.AsNoTracking()
                 .AnyAsync(c => c.LastSyncAt >= due, ct);
             if (!synced) return;
             if (!await db.Transactions.AnyAsync(t => t.TransferAccountId == null && t.BookingDate >= month && t.BookingDate < end, ct)) return;

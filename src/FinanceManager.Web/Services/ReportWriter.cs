@@ -120,7 +120,13 @@ public sealed class ClaudeReportWriter(IOptions<ClaudeOptions> options, ILogger<
             .Select(p => p.GetString()?.Trim()).OfType<string>().Where(p => p.Length > 0).ToList();
         if (headline.Length == 0 || paragraphs.Count == 0) throw new InvalidOperationException("Empty report.");
         // A push shows a line or two; the schema cannot bound the length.
-        if (headline.Length > HeadlineLength) headline = headline[..(HeadlineLength - 1)].TrimEnd() + "…";
+        if (headline.Length > HeadlineLength)
+        {
+            // Between characters, not inside an emoji.
+            var starts = System.Globalization.StringInfo.ParseCombiningCharacters(headline);
+            var cut = starts.Last(i => i <= HeadlineLength - 1);
+            headline = headline[..cut].TrimEnd() + "…";
+        }
         return new ReportText(headline, paragraphs);
     }
 }
