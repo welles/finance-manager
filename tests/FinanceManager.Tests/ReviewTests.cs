@@ -41,9 +41,12 @@ public sealed class ReviewTests : IAsyncDisposable
         await Run();
 
         var html = await Page();
-        Assert.Contains("Kiosk am Eck", html);
-        Assert.Contains("Bei der Bank: XY 77", html);
-        Assert.Contains("und 1 weitere", html);
+        Assert.Contains("dazu 1 weitere", html);
+        // The bank's text and the guess in a part each.
+        Assert.Contains("XY 77", Part(html, "known"));
+        Assert.DoesNotContain("Kiosk am Eck", Part(html, "known"));
+        Assert.Contains("Von Claude vermutet", Part(html, "guess"));
+        Assert.Contains("Kiosk am Eck", Part(html, "guess"));
         Assert.Contains("fm-count", html);
         var item = Assert.Single((await Review.GetAsync()).Names);
         Assert.True(item.GoesForAll);
@@ -116,6 +119,35 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_category_question_shows_a_guessed_name_and_purpose_not_as_the_banks()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "Zeitung", false);
+        _classifier.ByCounterparty["XY 77"] = new CategoryAnswer("Shopping", Sure: false);
+        await Add("XY 77", -3_00);
+        await Run();
+
+        var html = await Page();
+        html = html[html.IndexOf("Welche Kategorie?", StringComparison.Ordinal)..];
+        Assert.Contains("XY 77", Part(html, "known"));
+        Assert.DoesNotContain("Kiosk am Eck", Part(html, "known"));
+        Assert.DoesNotContain("Zeitung", Part(html, "known"));
+        Assert.Contains("Shopping", Part(html, "guess"));
+        Assert.Contains("„Kiosk am Eck“ ebenfalls nur vermutet", Part(html, "guess"));
+    }
+
+    [Fact]
+    public async Task Without_a_guessed_name_the_banks_is_not_shown_as_a_guess()
+    {
+        _names.Names["XY 77"] = new("", false, "", false);
+        await Add("XY 77", -3_00);
+        await Run();
+
+        var guess = Part(await Page(), "guess");
+        Assert.Contains("Claude weiß es nicht", guess);
+        Assert.DoesNotContain("XY 77", guess);
+    }
+
+    [Fact]
     public async Task Where_a_counterparty_sells_several_kinds_the_answer_goes_for_the_asked_bookings_only()
     {
         _classifier.ByCounterparty["AMAZON"] = "Shopping";
@@ -176,7 +208,11 @@ public sealed class ReviewTests : IAsyncDisposable
         _names.Titles["ANTHROPIC"] = new("Claude-Abo", "Claude Code");
         foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("ANTHROPIC", -18_00, date);
         await Run();
-        Assert.Contains("Vielleicht „Claude Code“?", await Page());
+        var html = await Page();
+        html = html[html.IndexOf("Wofür ist diese Zahlung?", StringComparison.Ordinal)..];
+        Assert.Contains("Claude-Abo", Part(html, "known"));
+        Assert.DoesNotContain("Claude Code", Part(html, "known"));
+        Assert.Contains("Claude Code", Part(html, "guess"));
 
         await Review.AnswerAsync(Assert.Single((await Review.GetAsync()).Subscriptions), answer);
 
@@ -351,6 +387,14 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     private async Task<string> Page() => WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync("/review"));
+
+    /// <summary>The first card's part with what is certain ("known") or with what Claude guessed ("guess").</summary>
+    private static string Part(string html, string name)
+    {
+        var start = html.IndexOf($"<section class=\"fm-review-{name}\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        return html[start..html.IndexOf("</section>", start, StringComparison.Ordinal)];
+    }
 
     private async Task<int> Category(string name)
     {
