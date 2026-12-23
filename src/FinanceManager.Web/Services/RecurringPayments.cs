@@ -14,6 +14,8 @@ public enum Interval
 }
 
 /// <summary>A payment that comes back at a steady interval: rent, insurance, subscriptions.</summary>
+/// <param name="BankName">The counterparty as the bank wrote it at the last payment.</param>
+/// <param name="LabelUnsure">Claude guessed the counterparty's name in <paramref name="Label"/>.</param>
 public sealed record RecurringPayment(
     string Label,
     string? Category,
@@ -28,7 +30,9 @@ public sealed record RecurringPayment(
     string? Title = null,
     IReadOnlyList<int>? Bookings = null,
     bool Recognised = false,
-    string? Guess = null)
+    string? Guess = null,
+    string? BankName = null,
+    bool LabelUnsure = false)
 {
     /// <summary>Known only by its IBAN, which stays on the server.</summary>
     public bool OnlyIban => !Recognised && Counterparty?.StartsWith("iban:", StringComparison.Ordinal) == true;
@@ -77,6 +81,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
                 Id = t.Id, ExternalId = t.ExternalId, Currency = t.Currency, AmountMinor = t.AmountMinor, BookingDate = t.BookingDate,
                 CounterpartyName = t.CounterpartyName, CounterpartyIban = t.CounterpartyIban, RemittanceInformation = t.RemittanceInformation,
                 Counterparty = t.CounterpartyId == null ? null : new Counterparty { Name = t.Counterparty!.Name },
+                NamingUnsure = t.NamingUnsure,
                 Category = t.CategoryId == null ? null : new Category { Name = t.Category!.Name },
             })
             .ToListAsync(ct);
@@ -160,7 +165,8 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var price = PriceBefore(stream, match.Days);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
             price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since,
-            Bookings: Own(stream, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0);
+            Bookings: Own(stream, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0,
+            BankName: last.CounterpartyName, LabelUnsure: recognised.Any(t => t.NamingUnsure && t.Counterparty!.Name == label));
     }
 
     /// <summary>Without single purchases of a similar amount: an amount there only once, with a payment of the repeated

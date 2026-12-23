@@ -221,6 +221,25 @@ public sealed class ReviewTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_payment_shows_a_guessed_counterparty_as_a_guess_until_the_spelling_is_known()
+    {
+        _names.Names["XY 77"] = new("Kiosk am Eck", false, "", false);
+        _names.Titles["Kiosk am Eck"] = new("Abo", "Zeitungsabo");
+        foreach (var date in new[] { "2026-03-10", "2026-04-10", "2026-05-10" }) await Add("XY 77", -18_00, date);
+        await Run();
+        Assert.True(Assert.Single((await Review.GetAsync()).Subscriptions).LabelUnsure);
+
+        var html = await Page();
+        html = html[html.IndexOf("Wofür ist diese Zahlung?", StringComparison.Ordinal)..];
+        Assert.Contains("XY 77", Part(html, "known"));
+        Assert.DoesNotContain("Kiosk am Eck", Part(html, "known"));
+        Assert.Contains("„Kiosk am Eck“ ebenfalls nur vermutet", Part(html, "guess"));
+
+        await Review.ConfirmAsync(Assert.Single((await Review.GetAsync()).Names));
+        Assert.False(Assert.Single((await Review.GetAsync()).Subscriptions).LabelUnsure);
+    }
+
+    [Fact]
     public async Task An_answer_from_an_outdated_page_neither_replaces_a_choice_nor_makes_a_rule()
     {
         _classifier.ByCounterparty["Bastelbude"] = new CategoryAnswer("Shopping", Sure: false);
@@ -293,6 +312,7 @@ public sealed class ReviewTests : IAsyncDisposable
     public async Task A_known_spelling_is_no_question()
     {
         _names.Names["ALDI"] = new("Aldi", false, "", true);
+        _classifier.ByCounterparty["ALDI"] = new CategoryAnswer("Shopping", Sure: false);
         var id = await Add("ALDI", -3_00);
         await Run();
         // As stored before, when an unsure purpose was marked as well.
@@ -300,6 +320,7 @@ public sealed class ReviewTests : IAsyncDisposable
             await db.Transactions.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.NamingUnsure, true));
 
         Assert.Empty((await Review.GetAsync()).Names);
+        Assert.False(Assert.Single((await Review.GetAsync()).Categories).NameUnsure);
     }
 
     [Fact]

@@ -15,7 +15,8 @@ public sealed record NameReview(Transaction Latest, IReadOnlyList<int> Ids, IRea
 
 /// <summary>Bookings of one spelling and direction whose category Claude guessed or did not find.</summary>
 /// <param name="Others">Categories other bookings of the spelling have: with others, one answer does not go for all.</param>
-public sealed record CategoryReview(Transaction Latest, IReadOnlyList<int> Ids, bool OneCounterparty, IReadOnlyCollection<int> Others)
+/// <param name="NameUnsure">Who it is, is a guess as well.</param>
+public sealed record CategoryReview(Transaction Latest, IReadOnlyList<int> Ids, bool OneCounterparty, IReadOnlyCollection<int> Others, bool NameUnsure)
 {
     /// <summary>Whether the answer becomes a rule for the spelling: not behind payment services, and not where its
     /// bookings are of several kinds (Amazon).</summary>
@@ -78,17 +79,18 @@ public sealed class ReviewService
                 && (t.NamingUnsure || t.CategorySource == CategorySource.Guess || t.CategorySource == CategorySource.Unclear))
             .OrderByDescending(t => t.BookingDate).ThenByDescending(t => t.Id).ToListAsync(ct);
         var subscriptions = (await recurring.FindAsync(ct)).Where(p => p.Guess is not null).ToList();
-        if (open.Count == 0) return new ReviewItems([], [], subscriptions);
+        if (open.Count == 0 && subscriptions.Count == 0) return new ReviewItems([], [], []);
 
         var aliases = await db.CounterpartyAliases.AsNoTracking().Select(a => new { a.Key, IsService = a.CounterpartyId == null }).ToListAsync(ct);
         var services = aliases.Where(a => a.IsService).Select(a => a.Key).ToHashSet();
         var known = aliases.Where(a => !a.IsService).Select(a => a.Key).ToHashSet();
+        // Who a known spelling is, is no question.
+        bool NameUnsure(Transaction t) => t.NamingUnsure && !(CounterpartyKey.For(t) is { } key && known.Contains(key));
+        subscriptions = subscriptions.Select(p => p with { LabelUnsure = p.LabelUnsure && !(p.Counterparty is { } key && known.Contains(key)) }).ToList();
         // Null where the spelling says nothing about who it is: each booking is a question of its own.
         string? Spelling(Transaction t) => CounterpartyKey.For(t) is { } key && CounterpartyKey.SuggestRule(key) && !services.Contains(key) ? key : null;
 
-        var unsure = open.Where(t => t.NamingUnsure
-                // Who a known spelling is, is no question.
-                && !(CounterpartyKey.For(t) is { } key && known.Contains(key)))
+        var unsure = open.Where(NameUnsure)
             .GroupBy(t => Spelling(t) ?? $"id:{t.Id}").Select(g => g.ToList()).ToList();
         var guessed = unsure.Select(g => g[0].CounterpartyId).OfType<int>().ToHashSet();
         var spellings = (await db.Transactions.AsNoTracking().Where(t => t.CounterpartyId != null && guessed.Contains(t.CounterpartyId.Value) && t.CounterpartyName != null)
@@ -107,7 +109,7 @@ public sealed class ReviewService
             .ToLookup(t => (CounterpartyKey.For(t.CounterpartyName, t.CounterpartyIban), t.Incoming), t => t.Category);
         var categoryItems = unsorted.GroupBy(t => (Spelling(t) ?? $"id:{t.Id}", t.AmountMinor > 0, t.CategoryId)).Select(g => g.ToList())
             .Select(g => new CategoryReview(g[0], g.Select(t => t.Id).ToList(), Spelling(g[0]) is not null,
-                sorted![(CounterpartyKey.For(g[0]), g[0].AmountMinor > 0)].ToHashSet())).ToList();
+                sorted![(CounterpartyKey.For(g[0]), g[0].AmountMinor > 0)].ToHashSet(), NameUnsure(g[0]))).ToList();
         // Several guesses for one spelling are several kinds as well, and so are bookings no category fits.
         var kinds = categoryItems.ToLookup(c => (CounterpartyKey.For(c.Latest), c.Latest.AmountMinor > 0), c => c.Latest.CategoryId ?? NoCategory);
         categoryItems = categoryItems.Select(c => c with { Others = c.Others

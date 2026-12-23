@@ -76,7 +76,7 @@ else
         var changing = _chosen.TryGetValue(id, out var c);
         var chosen = changing ? c : guess;
         <ReviewCard @key="@("c" + id)" More="item.Ids.Count - 1" Unknown="guess is null" Scope="@Scope(item.GoesForAll(chosen), item.Ids.Count)"
-                    Recognised="@(item.Latest is { Counterparty: { } party, NamingUnsure: false } && party.Name != item.Latest.CounterpartyName ? party.Name : null)">
+                    Recognised="@(!item.NameUnsure && item.Latest.Counterparty is { } party && party.Name != item.Latest.CounterpartyName ? party.Name : null)">
             <Known>@BankFacts(item.Latest)</Known>
             <Guess>
                 @if (item.Latest.Category is { } category)
@@ -87,7 +87,7 @@ else
                 {
                     <MudText Typo="Typo.body1">Claude fand keine passende Kategorie.</MudText>
                 }
-                @if (item.Latest is { Counterparty: { } unsure, NamingUnsure: true })
+                @if (item.NameUnsure && item.Latest.Counterparty is { } unsure)
                 {
                     <MudText Typo="Typo.body2">Name „@unsure.Name“ ebenfalls nur vermutet</MudText>
                 }
@@ -126,15 +126,20 @@ else
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Wofür ist diese Zahlung? <span class="fm-review-open">@_items.Subscriptions.Count offen</span></MudText>
     @foreach (var payment in _items.Subscriptions)
     {
-        <ReviewCard @key="@("s" + payment.Counterparty + payment.LastMinor)" KnownTitle="Wiederkehrende Zahlung" KnownIcon="@Icons.Material.Outlined.EventRepeat">
+        <ReviewCard @key="@("s" + payment.Counterparty + payment.LastMinor)" KnownTitle="Wiederkehrende Zahlung" KnownIcon="@Icons.Material.Outlined.EventRepeat"
+                    Recognised="@(payment is { Recognised: true, LabelUnsure: false } && payment.Label != payment.BankName ? payment.Label : null)">
             <Known>
-                <dt>An</dt><dd>@payment.Label</dd>
+                <dt>Bei der Bank</dt><dd>@(payment.BankName ?? "nicht angegeben")</dd>
                 <dt>Betrag</dt><dd class="fm-figure">@Format.Money(payment.LastAmount) @Format.Interval(payment.Interval)</dd>
                 <dt>Zuletzt</dt><dd>@payment.LastDate.ToString("d. MMM yyyy", Format.German)</dd>
                 <dt>Heißt bisher</dt><dd>@payment.ShownTitle</dd>
             </Known>
             <Guess>
                 <div class="fm-review-value">@payment.Guess</div>
+                @if (payment.LabelUnsure)
+                {
+                    <MudText Typo="Typo.body2">Name „@payment.Label“ ebenfalls nur vermutet</MudText>
+                }
             </Guess>
             <Answers>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy"
