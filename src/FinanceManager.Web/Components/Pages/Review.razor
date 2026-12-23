@@ -23,89 +23,127 @@ else if (_items.Count == 0)
 }
 else
 {
-    <MudText Class="mud-text-secondary mb-4">Hier war sich Claude nicht sicher. Bis du antwortest, gilt die Vermutung.</MudText>
+    <MudText Class="mud-text-secondary mb-2">Zu prüfen ist nur, was farbig markiert ist. Bis du antwortest, gilt die Vermutung.</MudText>
+    <div class="fm-review-legend mb-4">
+        <span><i class="fm-review-swatch"></i>steht fest</span>
+        <span><i class="fm-review-swatch fm-review-swatch-guess"></i>von Claude vermutet, bitte prüfen</span>
+    </div>
 }
 
 @if (_items is { Names.Count: > 0 })
 {
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Wer ist das?</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Wer ist das? <span class="fm-review-open">@_items.Names.Count offen</span></MudText>
     @foreach (var item in _items.Names)
     {
-        <MudPaper @key="@("n" + item.Latest.Id)" Class="fm-review mb-3" Elevation="0" Outlined="true">
-            <div>
-                <MudText Typo="Typo.subtitle1">@item.Latest.ShownName</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">Bei der Bank: @BankText(item.Latest)</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Example(item.Latest, item.Ids.Count)</MudText>
+        var named = item.Latest.Counterparty is not null;
+        <ReviewCard @key="@("n" + item.Latest.Id)" More="item.Ids.Count - 1" Unknown="!named" Scope="@Scope(item.GoesForAll, item.Ids.Count)">
+            <Known>@BankFacts(item.Latest)</Known>
+            <Guess>
+                @if (named)
+                {
+                    <div class="fm-review-value">@item.Latest.ShownName</div>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body1">Claude fand keinen besseren Namen.</MudText>
+                }
                 @if (item.AlsoKnownAs.Count > 0)
                 {
-                    <MudText Typo="Typo.body2" Class="mt-1">Zusammengelegt mit: @string.Join(", ", item.AlsoKnownAs)</MudText>
+                    <MudText Typo="Typo.body2">Zusammengelegt mit: @string.Join(", ", item.AlsoKnownAs)</MudText>
                 }
-            </div>
-            <div class="d-flex flex-wrap gap-2">
+            </Guess>
+            <Answers>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy"
-                           OnClick="() => Run(() => Service.ConfirmAsync(item))">Stimmt</MudButton>
+                           OnClick="() => Run(() => Service.ConfirmAsync(item))">@(named ? "Stimmt" : "So lassen")</MudButton>
                 @if (item.AlsoKnownAs.Count > 0 && item.OwnName is { } own && !string.Equals(own, item.Latest.ShownName, StringComparison.OrdinalIgnoreCase))
                 {
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy"
                                OnClick="() => Run(() => Service.SeparateAsync(item))">Getrennt führen</MudButton>
                 }
-                <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => Edit(item.Latest)">Ändern</MudButton>
-            </div>
-            <MudText Typo="Typo.caption" Class="mud-text-secondary">@Scope(item.GoesForAll, item.Ids.Count)</MudText>
-        </MudPaper>
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => Edit(item.Latest)">Ändern</MudButton>
+            </Answers>
+        </ReviewCard>
     }
 }
 
 @if (_items is { Categories.Count: > 0 })
 {
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-4 mb-2">Welche Kategorie?</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Welche Kategorie? <span class="fm-review-open">@_items.Categories.Count offen</span></MudText>
     @foreach (var item in _items.Categories)
     {
-        var chosen = _chosen.TryGetValue(item.Latest.Id, out var c) ? c : item.Latest.CategoryId;
-        <MudPaper @key="@("c" + item.Latest.Id)" Class="fm-review mb-3" Elevation="0" Outlined="true">
-            <div>
-                <MudText Typo="Typo.subtitle1">@item.Latest.ShownName</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Example(item.Latest, item.Ids.Count)</MudText>
-            </div>
-            <MudSelect T="int?" Value="chosen" ValueChanged="v => _chosen[item.Latest.Id] = v" Variant="Variant.Outlined" Margin="Margin.Dense"
-                       Label="@(item.Latest.CategoryId is null ? "Claude fand keine passende" : "Kategorie")" AnchorOrigin="Origin.BottomCenter" TransformOrigin="Origin.TopCenter">
-                <MudSelectItem T="int?" Value="null">Keine</MudSelectItem>
-                @foreach (var category in _categories)
+        var id = item.Latest.Id;
+        var guess = item.Latest.CategoryId;
+        var changing = _chosen.TryGetValue(id, out var c);
+        var chosen = changing ? c : guess;
+        <ReviewCard @key="@("c" + id)" More="item.Ids.Count - 1" Unknown="guess is null" Scope="@Scope(item.GoesForAll(chosen), item.Ids.Count)"
+                    Recognised="@(item.Latest is { Counterparty: { } party, NamingUnsure: false } && party.Name != item.Latest.CounterpartyName ? party.Name : null)">
+            <Known>@BankFacts(item.Latest)</Known>
+            <Guess>
+                @if (item.Latest.Category is { } category)
                 {
-                    <MudSelectItem T="int?" Value="category.Id"><CategoryLabel Name="@category.Name" /></MudSelectItem>
+                    <div class="fm-review-value"><CategoryLabel Name="@category.Name" /></div>
                 }
-            </MudSelect>
-            <div class="d-flex flex-wrap gap-2">
+                else
+                {
+                    <MudText Typo="Typo.body1">Claude fand keine passende Kategorie.</MudText>
+                }
+                @if (item.Latest is { Counterparty: { } unsure, NamingUnsure: true })
+                {
+                    <MudText Typo="Typo.body2">Name „@unsure.Name“ ebenfalls nur vermutet</MudText>
+                }
+                @if (changing || guess is null)
+                {
+                    <MudSelect T="int?" Value="chosen" ValueChanged="v => _chosen[id] = v" Variant="Variant.Outlined" Margin="Margin.Dense" Class="fm-review-select"
+                               Label="Deine Auswahl" AnchorOrigin="Origin.BottomCenter" TransformOrigin="Origin.TopCenter">
+                        <MudSelectItem T="int?" Value="null">Keine</MudSelectItem>
+                        @foreach (var option in _categories)
+                        {
+                            <MudSelectItem T="int?" Value="option.Id"><CategoryLabel Name="@option.Name" /></MudSelectItem>
+                        }
+                    </MudSelect>
+                }
+            </Guess>
+            <Answers>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy"
                            OnClick="() => Run(() => Service.AnswerAsync(item, chosen))">
-                    @(chosen is null ? "Ohne Kategorie lassen" : chosen == item.Latest.CategoryId ? "Stimmt" : "Übernehmen")
+                    @(chosen is null ? "Ohne Kategorie lassen" : chosen == guess ? "Stimmt" : "Übernehmen")
                 </MudButton>
-            </div>
-            <MudText Typo="Typo.caption" Class="mud-text-secondary">@Scope(item.GoesForAll(chosen), item.Ids.Count)</MudText>
-        </MudPaper>
+                @if (changing && guess is not null)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => _chosen.Remove(id)">Abbrechen</MudButton>
+                }
+                else if (guess is not null)
+                {
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => _chosen[id] = guess">Ändern</MudButton>
+                }
+            </Answers>
+        </ReviewCard>
     }
 }
 
 @if (_items is { Subscriptions.Count: > 0 })
 {
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-4 mb-2">Wofür ist diese Zahlung?</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Wofür ist diese Zahlung? <span class="fm-review-open">@_items.Subscriptions.Count offen</span></MudText>
     @foreach (var payment in _items.Subscriptions)
     {
-        <MudPaper @key="@("s" + payment.Counterparty + payment.LastMinor)" Class="fm-review mb-3" Elevation="0" Outlined="true">
-            <div>
-                <MudText Typo="Typo.subtitle1">Vielleicht „@payment.Guess“?</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                    Jetzt „@payment.ShownTitle“ · @payment.Label · zuletzt @Format.Money(payment.LastAmount) am @payment.LastDate.ToString("d. MMM yyyy", Format.German)
-                </MudText>
-            </div>
-            <div class="d-flex flex-wrap gap-2">
+        <ReviewCard @key="@("s" + payment.Counterparty + payment.LastMinor)" KnownTitle="Wiederkehrende Zahlung" KnownIcon="@Icons.Material.Outlined.EventRepeat">
+            <Known>
+                <dt>An</dt><dd>@payment.Label</dd>
+                <dt>Betrag</dt><dd class="fm-figure">@Format.Money(payment.LastAmount) @Format.Interval(payment.Interval)</dd>
+                <dt>Zuletzt</dt><dd>@payment.LastDate.ToString("d. MMM yyyy", Format.German)</dd>
+                <dt>Heißt bisher</dt><dd>@payment.ShownTitle</dd>
+            </Known>
+            <Guess>
+                <div class="fm-review-value">@payment.Guess</div>
+            </Guess>
+            <Answers>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy"
                            OnClick="() => Run(() => Service.AnswerAsync(payment, payment.Guess!))">Stimmt</MudButton>
                 <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy"
                            OnClick="() => Run(() => Service.AnswerAsync(payment, payment.ShownTitle))">„@payment.ShownTitle“ behalten</MudButton>
-                <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => Rename(payment)">Ändern</MudButton>
-            </div>
-        </MudPaper>
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => Rename(payment)">Ändern</MudButton>
+            </Answers>
+        </ReviewCard>
     }
 }
 
@@ -175,12 +213,21 @@ else
         if (await dialog.Result is { Canceled: false, Data: string name }) await Run(() => Service.AnswerAsync(payment, name));
     }
 
-    private static string BankText(Transaction t) =>
-        string.Join(" · ", new[] { t.CounterpartyName, t.RemittanceInformation }.Where(s => !string.IsNullOrEmpty(s)));
-
-    private static string Example(Transaction t, int count) =>
-        string.Join(" · ", new[] { Format.SignedMoney(t.Amount, t.Currency), t.BookingDate.ToString("d. MMM yyyy", Format.German), t.ShownPurpose }
-            .Where(s => !string.IsNullOrEmpty(s))) + (count > 1 ? $" · und {count - 1} weitere" : "");
+    /// <summary>Only what the bank says, nothing Claude made of it.</summary>
+    private static RenderFragment BankFacts(Transaction t) =>
+        @<text>
+            <dt>Name</dt><dd>@(t.CounterpartyName ?? "nicht angegeben")</dd>
+            @if (t.CounterpartyName is null && t.CounterpartyIban is { } iban)
+            {
+                <dt>IBAN</dt><dd>@Format.Iban(iban)</dd>
+            }
+            @if (!string.IsNullOrEmpty(t.RemittanceInformation))
+            {
+                <dt>Zweck</dt><dd>@t.RemittanceInformation</dd>
+            }
+            <dt>Betrag</dt><dd class="fm-figure">@Format.SignedMoney(t.Amount, t.Currency)</dd>
+            <dt>Datum</dt><dd>@t.BookingDate.ToString("d. MMM yyyy", Format.German)</dd>
+        </text>;
 
     private static string Scope(bool forAll, int count) => forAll ? "Gilt auch für künftige Buchungen mit dieser Schreibweise."
         : count == 1 ? "Gilt nur für diese Buchung." : $"Gilt nur für diese {count} Buchungen.";

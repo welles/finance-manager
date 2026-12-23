@@ -52,7 +52,7 @@ Claude. Blazor (.NET 10) with MudBlazor, usable on desktop and phone, installabl
 - [x] **Review page** (/review): what Claude was not sure about (names, spellings joined to one counterparty, categories,
       more precise names of recurring payments) with its best guess, which counts until answered. One question per
       spelling; the answer also goes for future bookings, except behind payment services and, for categories, where
-      the counterparty's bookings are of several kinds. The menu shows how many are open, nothing is pushed
+      the counterparty's bookings are of several kinds. Each card sets the bank's data apart from Claude's guess. The menu shows how many are open, nothing is pushed
 - [x] **Counterparties** (/counterparties): every company and person with expenses, income, number of bookings and the last
       one (search, period, order), and a page each with averages, 12 months, categories, recurring payments, all bookings
       and the bank's spellings and IBANs. Renaming, joining two and keeping a spelling apart also go for future bookings;

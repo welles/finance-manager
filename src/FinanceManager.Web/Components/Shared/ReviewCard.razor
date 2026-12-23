@@ -1,0 +1,48 @@
+@* One question on the review page: what is certain (plain) beside what Claude guessed (marked), with the answers under the guess. *@
+<MudPaper Class="fm-review mb-3" Elevation="0" Outlined="true">
+    <section class="fm-review-known">
+        <div class="fm-review-source"><MudIcon Icon="@KnownIcon" Size="Size.Small" />@KnownTitle</div>
+        <dl class="fm-review-facts">@Known</dl>
+        @if (Recognised is not null)
+        {
+            <MudText Typo="Typo.body2" Class="fm-review-recognised">In der App bekannt als „@Recognised“</MudText>
+        }
+        @if (More > 0)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">Neueste Buchung, dazu @More weitere mit dieser Schreibweise</MudText>
+        }
+    </section>
+    <section class="fm-review-guess">
+        <div class="fm-review-source"><MudIcon Icon="@(Unknown ? Icons.Material.Outlined.HelpOutline : Icons.Material.Outlined.AutoAwesome)" Size="Size.Small" />@(Unknown ? "Claude weiß es nicht" : "Von Claude vermutet")</div>
+        @Guess
+        <div class="d-flex flex-wrap gap-2 mt-1">@Answers</div>
+        @if (Scope is not null)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">@Scope</MudText>
+        }
+    </section>
+</MudPaper>
+
+@code {
+    [Parameter] public string KnownTitle { get; set; } = "Von der Bank";
+    [Parameter] public string KnownIcon { get; set; } = Icons.Material.Outlined.AccountBalance;
+
+    /// <summary>The certain values, as <c>dt</c>/<c>dd</c> pairs.</summary>
+    [Parameter, EditorRequired] public RenderFragment Known { get; set; } = null!;
+
+    /// <summary>The counterparty's name in the app: settled, but not from the bank.</summary>
+    [Parameter] public string? Recognised { get; set; }
+
+    /// <summary>How many bookings besides the shown one the question is about.</summary>
+    [Parameter] public int More { get; set; }
+
+    [Parameter, EditorRequired] public RenderFragment Guess { get; set; } = null!;
+
+    /// <summary>Claude has no guess: the user has to say.</summary>
+    [Parameter] public bool Unknown { get; set; }
+
+    [Parameter, EditorRequired] public RenderFragment Answers { get; set; } = null!;
+
+    /// <summary>Which bookings the answer goes for.</summary>
+    [Parameter] public string? Scope { get; set; }
+}
