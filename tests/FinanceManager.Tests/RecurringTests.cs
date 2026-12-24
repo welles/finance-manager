@@ -127,6 +127,93 @@ public sealed class RecurringTests : IAsyncDisposable
         Assert.Contains("10,99 €", html);
     }
 
+    [Fact]
+    public async Task Each_has_a_page_with_its_own_bookings_only()
+    {
+        await Seed();
+        foreach (var (d, a) in new[] { ("2026-03-05", -12_99L), ("2026-04-05", -12_99L), ("2026-05-05", -13_99L), ("2026-06-05", -13_99L) })
+            await Add("Netflix", a, d);
+        // Another contract at the same counterparty, and somebody else.
+        foreach (var d in new[] { "2026-04-20", "2026-05-20" }) await Add("Netflix", -50_00, d);
+        await Add("REWE", -40_00, "2026-06-01");
+        var finder = _server.Get<RecurringPayments>();
+        var link = Assert.Single(await finder.FindAsync()).LinkId!.Value;
+
+        var detail = (await finder.GetAsync(link))!;
+
+        Assert.Equal([-13.99m, -13.99m, -12.99m, -12.99m], detail.Bookings.Select(t => t.Amount));
+        Assert.Equal((53.96m, 0, null), (detail.Paid, detail.Earlier, detail.CounterpartyId));
+        Assert.Contains($"href=\"recurring/{link}\"", await Page("/recurring"));
+        var html = await Page($"/recurring/{link}");
+        Assert.Contains("Netflix", html);
+        Assert.Contains("53,96 €", html);
+        Assert.Contains("vorher 12,99 €", html);
+        Assert.Contains("5. Juli 2026", html);
+        Assert.DoesNotContain("-50,00 €", html);
+        Assert.DoesNotContain("REWE", html);
+
+        // The link still leads there after the next payment.
+        _server.Time.Advance(TimeSpan.FromDays(21));
+        await Add("Netflix", -13_99, "2026-07-05");
+        Assert.Equal(5, (await finder.GetAsync(link))!.Bookings.Count);
+    }
+
+    [Fact]
+    public async Task Its_page_leaves_out_bookings_before_the_start_date_and_says_so()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }) await Add("Spotify", -10_99, d);
+        var finder = _server.Get<RecurringPayments>();
+        var link = Assert.Single(await finder.FindAsync()).LinkId!.Value;
+
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 5, 1));
+        var detail = (await finder.GetAsync(link))!;
+        Assert.Equal((2, 2, 21.98m), (detail.Bookings.Count, detail.Earlier, detail.Paid));
+        Assert.Contains("2 frühere Buchungen", await Page($"/recurring/{link}"));
+
+        await _server.Get<StartDateService>().SetAsync(new DateOnly(2026, 6, 10));
+        Assert.Empty((await finder.GetAsync(link))!.Bookings);
+        Assert.Contains("4 frühere Buchungen", await Page($"/recurring/{link}"));
+    }
+
+    [Fact]
+    public async Task Bookings_of_another_merchant_behind_the_same_service_are_left_out_and_the_counterparty_is_linked()
+    {
+        await Seed();
+        foreach (var d in new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }) await Add("PayPal Europe", -10_00, d);
+        await Add("PayPal Europe", -10_00, "2026-06-07");
+        int spotify;
+        await using (var db = _server.Db())
+        {
+            var (a, b) = (new Counterparty { Name = "Spotify" }, new Counterparty { Name = "Steam" });
+            db.Counterparties.AddRange(a, b);
+            foreach (var t in db.Transactions) t.Counterparty = t.BookingDate.Day == 7 ? b : a;
+            await db.SaveChangesAsync();
+            spotify = a.Id;
+        }
+        var finder = _server.Get<RecurringPayments>();
+        var link = Assert.Single(await finder.FindAsync()).LinkId!.Value;
+
+        var detail = (await finder.GetAsync(link))!;
+
+        Assert.Equal((4, 0, spotify), (detail.Bookings.Count, detail.Earlier, detail.CounterpartyId));
+        Assert.Contains($"href=\"counterparties/{spotify}\"", await Page($"/recurring/{link}"));
+        Assert.Contains($"href=\"recurring/{link}\"", await Page($"/counterparties/{spotify}"));
+    }
+
+    [Fact]
+    public async Task A_page_of_none_says_so()
+    {
+        await Seed();
+        await Add("REWE", -40_00, "2026-06-01");
+
+        Assert.Null(await _server.Get<RecurringPayments>().GetAsync(1));
+        Assert.Contains("nicht (mehr) als regelmäßig erkannt", await Page("/recurring/1"));
+        Assert.Contains("nicht (mehr) als regelmäßig erkannt", await Page("/recurring/9999"));
+    }
+
+    private async Task<string> Page(string path) => WebUtility.HtmlDecode(await _server.CreateClient().GetStringAsync(path));
+
     private static Transaction T(string counterparty, long minor, string date) => new()
     {
         ExternalId = date, Currency = "EUR", AmountMinor = minor, BookingDate = DateOnly.Parse(date), CounterpartyName = counterparty,

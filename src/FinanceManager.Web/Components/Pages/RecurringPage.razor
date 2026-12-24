@@ -1,0 +1,165 @@
+@page "/recurring/{Id:int}"
+@using FinanceManager.Web.Banking
+@using FinanceManager.Web.Services
+@inject RecurringPayments Finder
+@inject NameService Names
+@inject CategoryService Categories
+@inject AccountService Accounts
+@inject SyncService Sync
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@implements IDisposable
+
+<PageTitle>@(_detail?.Payment.ShownTitle ?? "Fixkosten") · Finanzen</PageTitle>
+
+<MudButton Href="recurring" StartIcon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" Class="mb-2">Fixkosten</MudButton>
+
+@if (!_loaded)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_detail is not { } d)
+{
+    <MudText Class="mud-text-secondary">Diese Zahlung wird nicht (mehr) als regelmäßig erkannt.</MudText>
+}
+else
+{
+    var p = d.Payment;
+    <div class="fm-transaction mb-2">
+        <SubscriptionIcon Payment="p" />
+        <div style="min-width: 0; overflow-wrap: anywhere">
+            <MudText Typo="Typo.h5" HtmlTag="h1">@p.ShownTitle</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                @if (d.CounterpartyId is { } counterparty)
+                {
+                    <MudLink Href="@($"counterparties/{counterparty}")" Typo="Typo.body2">@p.Label</MudLink>
+                }
+                else
+                {
+                    @p.Label
+                }
+                @(p.Category is { } category ? $" · {category}" : "")
+            </MudText>
+        </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mb-4">
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit" Disabled="_busy" OnClick="Rename">Umbenennen</MudButton>
+    </div>
+
+    <div class="fm-viz">
+        <MudGrid Spacing="3">
+            <MudItem xs="6" md="3">
+                <Tile Label="Betrag" Value="@Format.Money(p.LastAmount)" Delta="@Format.Interval(p.Interval)" />
+            </MudItem>
+            <MudItem xs="6" md="3">
+                <Tile Label="Im Jahr" Value="@Format.Money(p.YearlyCost)" Delta="@(p.Interval == Interval.Monthly ? null : $"{Format.Money(p.MonthlyCost)} im Monat")" />
+            </MudItem>
+            <MudItem xs="6" md="3">
+                <Tile Label="Nächste etwa" Value="@p.NextDate.ToString("d. MMMM yyyy", Format.German)" Delta="@($"Zuletzt {p.LastDate.ToString("dd.MM.yyyy", Format.German)}")" />
+            </MudItem>
+            @if (d.Bookings.Count > 0)
+            {
+                <MudItem xs="6" md="3">
+                    <Tile Label="Bisher bezahlt" Value="@Format.Money(d.Paid)"
+                          Delta="@($"{Count(d.Bookings.Count)} seit {d.Bookings[^1].BookingDate.ToString("dd.MM.yyyy", Format.German)}")" />
+                </MudItem>
+            }
+        </MudGrid>
+    </div>
+    @if (p.Increased)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Warning" Class="mt-3">
+            Teurer geworden: vorher @Format.Money(p.PreviousAmount!.Value)@(p.PriceSince is { } since ? $", seit {since.ToString("d. MMMM yyyy", Format.German)} {Format.Money(p.LastAmount)}" : "")
+        </MudText>
+    }
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6 mb-2">Buchungen</MudText>
+    <MudPaper Elevation="0" Outlined="true">
+        <TransactionList Transactions="d.Bookings" Empty="Keine Buchungen seit dem Startdatum." />
+    </MudPaper>
+    @if (d.Earlier > 0)
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2" HtmlTag="p">
+            @(d.Earlier == 1 ? "1 frühere Buchung liegt" : $"{d.Earlier} frühere Buchungen liegen") vor dem Startdatum: hier nicht dabei.
+        </MudText>
+    }
+}
+
+@code {
+    /// <summary>One of its bookings: recurring payments are found anew each time and have no id of their own.</summary>
+    [Parameter] public int Id { get; set; }
+
+    private RecurringDetail? _detail;
+    private bool _loaded;
+    private bool _busy;
+    private int? _shownId;
+
+    private static string Count(int bookings) => bookings == 1 ? "1 Buchung" : $"{bookings} Buchungen";
+
+    protected override void OnInitialized()
+    {
+        Categories.Changed += OnChanged;
+        Accounts.Changed += OnChanged;
+        Sync.Completed += OnChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_shownId == Id) return;
+        (_shownId, _loaded) = (Id, false);
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        var id = Id;
+        var detail = await Finder.GetAsync(id);
+        // Another one was opened meanwhile.
+        if (id != Id) return;
+        (_detail, _loaded) = (detail, true);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await Load();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy with a sync, which reports when it is done: the old figures until then.
+        }
+        StateHasChanged();
+    });
+
+    private async Task Rename()
+    {
+        if (_busy || _detail is not { } d) return;
+        var dialog = await Dialogs.ShowAsync<SubscriptionDialog>("Name",
+            new DialogParameters<SubscriptionDialog> { { x => x.Payment, d.Payment } },
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: string name }) return;
+        _busy = true;
+        try
+        {
+            // Reports the change, which loads the page again.
+            await Names.RenameSubscriptionAsync(d.Payment, name);
+            Snackbar.Add("Gespeichert", Severity.Success);
+        }
+        catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Snackbar.Add("Gerade nicht möglich. Bitte gleich noch einmal versuchen.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        Categories.Changed -= OnChanged;
+        Accounts.Changed -= OnChanged;
+        Sync.Completed -= OnChanged;
+    }
+}

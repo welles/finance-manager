@@ -77,14 +77,14 @@ else
                 @foreach (var p in d.Recurring)
                 {
                     <MudListItem T="string">
-                        <div class="fm-transaction">
+                        <a class="fm-transaction" href="@($"recurring/{p.LinkId}")">
                             <SubscriptionIcon Payment="p" />
                             <div class="fm-transaction-text">
                                 <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">@Format.Interval(p.Interval) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)</MudText>
                             </div>
                             <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(p.LastAmount)</MudText>
-                        </div>
+                        </a>
                     </MudListItem>
                 }
             </MudList>
