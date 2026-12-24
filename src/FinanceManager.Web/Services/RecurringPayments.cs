@@ -143,7 +143,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         foreach (var group in debits.GroupBy(t => CounterpartyKey.For(t)).Where(g => g.Key is not null))
         {
             // Several streams to one counterparty (two insurance contracts) are told apart by amount.
-            foreach (var stream in SplitByAmount(group.OrderBy(t => t.BookingDate).ToList()))
+            foreach (var stream in SplitByAmount(group.OrderBy(t => t.BookingDate).ToList()).SelectMany(SplitByMerchant))
             {
                 if (Recurring(stream, today) is { } payment) found.Add(payment);
                 // Two contracts of similar amounts merge into a stream of no interval: apart by exact amount they may.
@@ -172,6 +172,15 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         return streams;
     }
 
+    /// <summary>Behind one payment service are many merchants: each recognised one has a stream of its own. Bookings without
+    /// a recognised one (before the start date none has) go to the one with the most.</summary>
+    private static IEnumerable<List<Transaction>> SplitByMerchant(List<Transaction> stream)
+    {
+        var main = stream.Where(t => t.Counterparty is not null).GroupBy(t => t.Counterparty!.Name).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        return stream.GroupBy(t => t.Counterparty?.Name ?? main).Select(g => g.ToList());
+    }
+
+    /// <param name="stream">Of one merchant (see <see cref="SplitByMerchant"/>).</param>
     /// <param name="minimum">Payments needed; by default three, two for yearly ones.</param>
     private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today, int? minimum = null)
     {
@@ -181,24 +190,18 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance && Fits(i, stream.Count, gaps, minimum));
         if (match.Days == 0) return null;
 
-        // Recognised names first: bookings before the start date have none, however many they are.
-        var recognised = stream.Where(t => t.Counterparty is not null).ToList();
-        var label = (recognised.Count > 0 ? recognised : stream).GroupBy(t => t.Counterparty?.Name ?? t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key;
-        // A purchase at another merchant behind the same payment service is not part of it: what is left has to be
-        // recurring by itself, else the others may be (one subscription took the place of another).
-        var own = stream.Where(t => t.Counterparty is null || t.Counterparty.Name == label).ToList();
-        if (own.Count < stream.Count) return Recurring(own, today, minimum) ?? Recurring(stream.Except(own).ToList(), today, minimum);
-
         var last = stream[^1];
         var next = last.BookingDate.AddDays(match.Days);
         // Ended: the next payment is overdue by more than half an interval.
         if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
-        label ??= last.CounterpartyIban ?? "Unbekannt";
+        var recognised = stream.Where(t => t.Counterparty is not null).ToList();
+        var label = recognised.FirstOrDefault()?.Counterparty!.Name
+            ?? stream.GroupBy(t => t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
         var price = PriceBefore(stream, match.Days);
         return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
             price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since,
             Bookings: Own(stream, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0,
-            BankName: last.CounterpartyName, LabelUnsure: recognised.Any(t => t.NamingUnsure && t.Counterparty!.Name == label));
+            BankName: last.CounterpartyName, LabelUnsure: recognised.Any(t => t.NamingUnsure));
     }
 
     /// <summary>Without single purchases of a similar amount: an amount there only once, with a payment of the repeated
