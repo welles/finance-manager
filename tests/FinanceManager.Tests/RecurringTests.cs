@@ -234,7 +234,7 @@ public sealed class RecurringTests : IAsyncDisposable
         var today = new DateOnly(2026, 6, 15);
         var bookings = new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }.Select(d => Of("Spotify", -10_00, d)).ToList();
         bookings.AddRange([Of("Steam", -10_50, "2026-04-20"), Of("Steam", -10_70, "2026-05-20")]);
-        // Not recognised, as before the start date: belongs to the one with the most.
+        // Not recognised, as before the start date: belongs to the one of the closest amount.
         bookings.Add(T("PayPal Europe", -10_00, "2026-02-05"));
 
         var spotify = Assert.Single(RecurringPayments.Find(bookings, today));
@@ -243,6 +243,20 @@ public sealed class RecurringTests : IAsyncDisposable
         // Two subscriptions of similar amounts are both found.
         bookings.AddRange([Of("Deezer", -11_00, "2026-04-12"), Of("Deezer", -11_00, "2026-05-12"), Of("Deezer", -11_00, "2026-06-12")]);
         Assert.Equal(["Deezer", "Spotify"], RecurringPayments.Find(bookings, today).Select(p => p.Label));
+    }
+
+    [Fact]
+    public void Amounts_at_other_merchants_that_lead_away_from_its_own_do_not_break_it_up()
+    {
+        // 10, 12, 15: each close to the one before, the last no longer to the first.
+        var bookings = new[] { "2026-01-05", "2026-02-05", "2026-03-05" }.Select(d => Of("Spotify", -10_00, d)).ToList();
+        bookings.AddRange([Of("Steam", -12_00, "2026-01-10"), Of("Steam", -15_00, "2026-01-20")]);
+        // Not recognised, as before the start date: one of its own, one closer to the other, one like neither.
+        bookings.AddRange([T("PayPal Europe", -10_00, "2025-12-05"), T("PayPal Europe", -12_10, "2025-12-20"), T("PayPal Europe", -80_00, "2025-12-21")]);
+
+        var spotify = Assert.Single(RecurringPayments.Find(bookings, new DateOnly(2026, 3, 15)));
+
+        Assert.Equal(("Spotify", 10m, 4, new DateOnly(2026, 4, 4)), (spotify.Label, spotify.LastAmount, spotify.Count, spotify.NextDate));
     }
 
     private static Transaction Of(string merchant, long minor, string date)

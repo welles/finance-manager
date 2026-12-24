@@ -142,8 +142,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var found = new List<RecurringPayment>();
         foreach (var group in debits.GroupBy(t => CounterpartyKey.For(t)).Where(g => g.Key is not null))
         {
-            // Several streams to one counterparty (two insurance contracts) are told apart by amount.
-            foreach (var stream in SplitByAmount(group.OrderBy(t => t.BookingDate).ToList()).SelectMany(SplitByMerchant))
+            foreach (var stream in Split(group.OrderBy(t => t.BookingDate).ToList()))
             {
                 if (Recurring(stream, today) is { } payment) found.Add(payment);
                 // Two contracts of similar amounts merge into a stream of no interval: apart by exact amount they may.
@@ -160,6 +159,22 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         return found.OrderByDescending(p => p.MonthlyCost).ToList();
     }
 
+    /// <summary>Several streams to one counterparty (two insurance contracts) are told apart by amount. Behind one payment
+    /// service are many merchants: each recognised one has streams of its own, first of all, so that no other's amounts get
+    /// in between. Bookings without a recognised one (before the start date none has) go to the stream of the closest
+    /// recognised amount.</summary>
+    private static IEnumerable<List<Transaction>> Split(List<Transaction> bookings)
+    {
+        var merchants = bookings.Where(t => t.Counterparty is not null).GroupBy(t => t.Counterparty!.Name).ToList();
+        if (merchants.Count < 2) return SplitByAmount(bookings);
+        var streams = merchants.SelectMany(m => SplitByAmount(m.ToList())).ToList();
+        var unrecognised = bookings.Where(t => t.Counterparty is null).ToLookup(t => streams
+            .Where(s => s.Any(r => Similar(r.AmountMinor, t.AmountMinor)))
+            .OrderBy(s => s.Min(r => Math.Abs(r.AmountMinor - t.AmountMinor))).ThenByDescending(s => s.Count).FirstOrDefault());
+        return streams.Select(s => s.Concat(unrecognised[s]).OrderBy(t => t.BookingDate).ToList())
+            .Concat(SplitByAmount(unrecognised[null].ToList()));
+    }
+
     private static IEnumerable<List<Transaction>> SplitByAmount(List<Transaction> bookings)
     {
         var streams = new List<List<Transaction>>();
@@ -172,15 +187,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         return streams;
     }
 
-    /// <summary>Behind one payment service are many merchants: each recognised one has a stream of its own. Bookings without
-    /// a recognised one (before the start date none has) go to the one with the most.</summary>
-    private static IEnumerable<List<Transaction>> SplitByMerchant(List<Transaction> stream)
-    {
-        var main = stream.Where(t => t.Counterparty is not null).GroupBy(t => t.Counterparty!.Name).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
-        return stream.GroupBy(t => t.Counterparty?.Name ?? main).Select(g => g.ToList());
-    }
-
-    /// <param name="stream">Of one merchant (see <see cref="SplitByMerchant"/>).</param>
+    /// <param name="stream">Of one merchant (see <see cref="Split"/>).</param>
     /// <param name="minimum">Payments needed; by default three, two for yearly ones.</param>
     private static RecurringPayment? Recurring(List<Transaction> stream, DateOnly today, int? minimum = null)
     {
