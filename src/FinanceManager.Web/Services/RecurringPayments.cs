@@ -111,9 +111,7 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         if ((await FindAsync(ct)).FirstOrDefault(p => p.Bookings?.Contains(bookingId) == true) is not { } payment) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var ids = payment.Bookings!;
-        // As when naming them: a purchase at another merchant behind the same payment service is not part of it.
-        var own = db.Transactions.Where(t => ids.Contains(t.Id)
-            && (!payment.Recognised || t.CounterpartyId == null || t.Counterparty!.Name == payment.Label));
+        var own = db.Transactions.Where(t => ids.Contains(t.Id));
         var bookings = await TransactionQueries.Latest(own.From(await db.GetStartDateAsync(ct))).ToListAsync(ct);
         return new RecurringDetail(payment, bookings, await own.CountAsync(ct) - bookings.Count,
             bookings.FirstOrDefault(t => t.CounterpartyId is not null)?.CounterpartyId);
@@ -183,17 +181,21 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var match = Intervals.FirstOrDefault(i => Math.Abs(median - i.Days) <= i.Tolerance && Fits(i, stream.Count, gaps, minimum));
         if (match.Days == 0) return null;
 
-        var last = stream[^1];
-        var next = last.BookingDate.AddDays(match.Days);
-        // Ended: the next payment is overdue by more than half an interval.
-        if (today.DayNumber > next.DayNumber + match.Days / 2) return null;
         // Recognised names first: bookings before the start date have none, however many they are.
         var recognised = stream.Where(t => t.Counterparty is not null).ToList();
-        var label = (recognised.Count > 0 ? recognised : stream).GroupBy(t => t.Counterparty?.Name ?? t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key ?? last.CounterpartyIban ?? "Unbekannt";
-        var price = PriceBefore(stream, match.Days);
-        return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, stream.Count,
+        var label = (recognised.Count > 0 ? recognised : stream).GroupBy(t => t.Counterparty?.Name ?? t.CounterpartyName).OrderByDescending(g => g.Count()).First().Key;
+        // A purchase at another merchant behind the same payment service is not part of it.
+        var own = stream.Where(t => t.Counterparty is null || t.Counterparty.Name == label).ToList();
+        var last = own[^1];
+        var next = last.BookingDate.AddDays(match.Days);
+        // Ended: the next payment is overdue by more than half an interval. Another merchant's may have taken its place.
+        if (today.DayNumber > next.DayNumber + match.Days / 2)
+            return own.Count < stream.Count ? Recurring(stream.Except(own).ToList(), today, minimum) : null;
+        label ??= last.CounterpartyIban ?? "Unbekannt";
+        var price = PriceBefore(own, match.Days);
+        return new RecurringPayment(label, last.Category?.Name, match.Interval, -last.Amount, last.BookingDate, next, own.Count,
             price is { } before ? -before.Amount / 100m : null, CounterpartyKey.For(last), price?.Since,
-            Bookings: Own(stream, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0,
+            Bookings: Own(own, match.Days).Select(t => t.Id).ToList(), Recognised: recognised.Count > 0,
             BankName: last.CounterpartyName, LabelUnsure: recognised.Any(t => t.NamingUnsure && t.Counterparty!.Name == label));
     }
 

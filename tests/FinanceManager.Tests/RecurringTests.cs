@@ -181,7 +181,7 @@ public sealed class RecurringTests : IAsyncDisposable
     {
         await Seed();
         foreach (var d in new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }) await Add("PayPal Europe", -10_00, d);
-        await Add("PayPal Europe", -10_00, "2026-06-07");
+        await Add("PayPal Europe", -11_00, "2026-06-07");
         int spotify;
         await using (var db = _server.Db())
         {
@@ -196,9 +196,31 @@ public sealed class RecurringTests : IAsyncDisposable
 
         var detail = (await finder.GetAsync(link))!;
 
+        var p = detail.Payment;
+        Assert.Equal((10m, new DateOnly(2026, 6, 5), new DateOnly(2026, 7, 5), 4), (p.LastAmount, p.LastDate, p.NextDate, p.Count));
+        Assert.Equal(detail.Bookings[0].Id, link);
         Assert.Equal((4, 0, spotify), (detail.Bookings.Count, detail.Earlier, detail.CounterpartyId));
         Assert.Contains($"href=\"counterparties/{spotify}\"", await Page($"/recurring/{link}"));
         Assert.Contains($"href=\"recurring/{link}\"", await Page($"/counterparties/{spotify}"));
+    }
+
+    [Fact]
+    public void A_subscription_that_took_the_place_of_another_behind_the_same_service_is_found()
+    {
+        var bookings = new List<Transaction>();
+        foreach (var d in new[] { "2025-11-05", "2025-12-05", "2026-01-05", "2026-02-05", "2026-03-05" }) bookings.Add(Of("Spotify", -10_00, d));
+        foreach (var d in new[] { "2026-04-05", "2026-05-05", "2026-06-05" }) bookings.Add(Of("Deezer", -11_00, d));
+
+        var found = Assert.Single(RecurringPayments.Find(bookings, new DateOnly(2026, 6, 15)));
+
+        Assert.Equal(("Deezer", 11m, 3), (found.Label, found.LastAmount, found.Count));
+
+        static Transaction Of(string name, long minor, string date)
+        {
+            var t = T("PayPal Europe", minor, date);
+            t.Counterparty = new Counterparty { Name = name };
+            return t;
+        }
     }
 
     [Fact]
