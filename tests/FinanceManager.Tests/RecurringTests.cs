@@ -214,13 +214,25 @@ public sealed class RecurringTests : IAsyncDisposable
         var found = Assert.Single(RecurringPayments.Find(bookings, new DateOnly(2026, 6, 15)));
 
         Assert.Equal(("Deezer", 11m, 3), (found.Label, found.LastAmount, found.Count));
+    }
 
-        static Transaction Of(string name, long minor, string date)
-        {
-            var t = T("PayPal Europe", minor, date);
-            t.Counterparty = new Counterparty { Name = name };
-            return t;
-        }
+    [Fact]
+    public void Without_the_other_merchants_bookings_it_has_to_be_recurring_by_itself()
+    {
+        // Two payments are too few for a monthly one, the third is somebody else's.
+        Assert.Empty(RecurringPayments.Find(
+            [Of("Spotify", -10_00, "2026-03-05"), Of("Spotify", -10_00, "2026-04-05"), Of("Steam", -10_50, "2026-05-05")], new DateOnly(2026, 5, 10)));
+        // Only together they look monthly.
+        Assert.Empty(RecurringPayments.Find(
+            [Of("Spotify", -10_00, "2026-01-05"), Of("Steam", -10_50, "2026-02-05"), Of("Spotify", -10_00, "2026-03-05"),
+                Of("Steam", -10_70, "2026-04-05"), Of("Spotify", -10_00, "2026-05-05")], new DateOnly(2026, 5, 10)));
+    }
+
+    private static Transaction Of(string merchant, long minor, string date)
+    {
+        var t = T("PayPal Europe", minor, date);
+        t.Counterparty = new Counterparty { Name = merchant };
+        return t;
     }
 
     [Fact]
