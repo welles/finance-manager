@@ -228,6 +228,23 @@ public sealed class RecurringTests : IAsyncDisposable
                 Of("Steam", -10_70, "2026-04-05"), Of("Spotify", -10_00, "2026-05-05")], new DateOnly(2026, 5, 10)));
     }
 
+    [Fact]
+    public void Purchases_at_other_merchants_between_the_payments_do_not_hide_it()
+    {
+        var today = new DateOnly(2026, 6, 15);
+        var bookings = new[] { "2026-03-05", "2026-04-05", "2026-05-05", "2026-06-05" }.Select(d => Of("Spotify", -10_00, d)).ToList();
+        bookings.AddRange([Of("Steam", -10_50, "2026-04-20"), Of("Steam", -10_70, "2026-05-20")]);
+        // Not recognised, as before the start date: belongs to the one with the most.
+        bookings.Add(T("PayPal Europe", -10_00, "2026-02-05"));
+
+        var spotify = Assert.Single(RecurringPayments.Find(bookings, today));
+        Assert.Equal(("Spotify", Interval.Monthly, 10m, 5), (spotify.Label, spotify.Interval, spotify.LastAmount, spotify.Count));
+
+        // Two subscriptions of similar amounts are both found.
+        bookings.AddRange([Of("Deezer", -11_00, "2026-04-12"), Of("Deezer", -11_00, "2026-05-12"), Of("Deezer", -11_00, "2026-06-12")]);
+        Assert.Equal(["Deezer", "Spotify"], RecurringPayments.Find(bookings, today).Select(p => p.Label));
+    }
+
     private static Transaction Of(string merchant, long minor, string date)
     {
         var t = T("PayPal Europe", minor, date);
