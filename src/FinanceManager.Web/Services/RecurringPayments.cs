@@ -40,6 +40,10 @@ public sealed record RecurringPayment(
     /// <summary>What is paid for ("Claude-Abo") if known, else to whom.</summary>
     public string ShownTitle => Title ?? Label;
 
+    /// <summary>Names it in links: its latest booking, which stays part of it when further ones follow (see
+    /// <see cref="RecurringPayments.GetAsync"/>).</summary>
+    public int? LinkId => Bookings is { Count: > 0 } bookings ? bookings[^1] : null;
+
     public long LastMinor => (long)Math.Round(LastAmount * 100);
 
     /// <summary>What it costs a year at the last amount.</summary>
@@ -52,6 +56,16 @@ public sealed record RecurringPayment(
 
     /// <summary>A recent change from a stable price to a higher one (see <see cref="RecurringPayments"/>).</summary>
     public bool Increased => PreviousAmount is { } previous && LastAmount > previous;
+}
+
+/// <summary>A recurring payment with its bookings.</summary>
+/// <param name="Bookings">Newest first, from the start date on.</param>
+/// <param name="Earlier">Number of its bookings before the start date.</param>
+/// <param name="CounterpartyId">Null while not recognised, or without bookings to show.</param>
+public sealed record RecurringDetail(RecurringPayment Payment, IReadOnlyList<Transaction> Bookings, int Earlier, int? CounterpartyId)
+{
+    /// <summary>What the bookings shown add up to, as a cost.</summary>
+    public decimal Paid => -Bookings.Sum(t => t.Amount);
 }
 
 /// <summary>Finds recurring payments in the outgoing bookings of the last three years: at least three payments (two if
@@ -89,6 +103,20 @@ public sealed class RecurringPayments(IDbContextFactory<AppDbContext> dbFactory,
         var found = Find(debits, today);
         var titles = Match(found, names);
         return found.Select(p => titles.TryGetValue(p, out var name) && name.Name.Length > 0 ? p with { Title = name.Name, Guess = name.Guess } : p).ToList();
+    }
+
+    /// <summary>The recurring payment a booking belongs to; null when there is none (any more).</summary>
+    public async Task<RecurringDetail?> GetAsync(int bookingId, CancellationToken ct = default)
+    {
+        if ((await FindAsync(ct)).FirstOrDefault(p => p.Bookings?.Contains(bookingId) == true) is not { } payment) return null;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var ids = payment.Bookings!;
+        // As when naming them: a purchase at another merchant behind the same payment service is not part of it.
+        var own = db.Transactions.Where(t => ids.Contains(t.Id)
+            && (!payment.Recognised || t.CounterpartyId == null || t.Counterparty!.Name == payment.Label));
+        var bookings = await TransactionQueries.Latest(own.From(await db.GetStartDateAsync(ct))).ToListAsync(ct);
+        return new RecurringDetail(payment, bookings, await own.CountAsync(ct) - bookings.Count,
+            bookings.FirstOrDefault(t => t.CounterpartyId is not null)?.CounterpartyId);
     }
 
     /// <summary>Which stored name belongs to which payment: the same counterparty and a similar amount, the closest pairs

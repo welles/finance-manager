@@ -44,7 +44,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
             .Where(c => c.Status == ConnectionStatus.Active)
             .OrderByDescending(c => c.Id)
             .FirstOrDefaultAsync(ct);
-        return new Overview(accounts, new MonthSummary(income / 100m, expenses / 100m), await Latest(db, start).Take(latest).ToListAsync(ct),
+        return new Overview(accounts, new MonthSummary(income / 100m, expenses / 100m), await Latest(db.Transactions.From(start)).Take(latest).ToListAsync(ct),
             connection?.LastSyncAt, connection is not null, start);
     }
 
@@ -54,7 +54,7 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         int? categoryId = null, int? counterpartyId = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var query = Latest(db, await db.GetStartDateAsync(ct));
+        var query = Latest(db.Transactions.From(await db.GetStartDateAsync(ct)));
         if (accountId is { } id) query = query.Where(t => t.AccountId == id);
         if (counterpartyId is { } counterparty) query = query.Where(t => t.CounterpartyId == counterparty && t.TransferAccountId == null);
         if (categoryId == WithoutCategory) query = query.Where(t => t.CategoryId == null && t.TransferAccountId == null);
@@ -77,8 +77,9 @@ public sealed class TransactionQueries(IDbContextFactory<AppDbContext> dbFactory
         return await query.Skip(skip).Take(take).ToListAsync(ct);
     }
 
-    private static IQueryable<Transaction> Latest(AppDbContext db, DateOnly? start) =>
-        db.Transactions.From(start).AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category).Include(t => t.Counterparty)
+    /// <summary>Newest first, with all the list of bookings shows.</summary>
+    internal static IQueryable<Transaction> Latest(IQueryable<Transaction> transactions) =>
+        transactions.AsNoTracking().Include(t => t.Account).Include(t => t.TransferAccount).Include(t => t.Category).Include(t => t.Counterparty)
             .OrderByDescending(t => t.Status == TransactionStatus.Pending)
             .ThenByDescending(t => t.BookingDate)
             .ThenByDescending(t => t.Id);

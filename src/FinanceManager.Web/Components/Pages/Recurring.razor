@@ -40,24 +40,26 @@ else
                 }
                 <MudListItem T="string">
                     <div class="fm-transaction">
-                        <SubscriptionIcon Payment="p" />
-                        <div class="fm-transaction-text">
-                            <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
-                                @(p.Title is null || p.Title == p.Label ? "" : p.Label + " · ")@Format.Interval(p.Interval) · zuletzt @p.LastDate.ToString("d. MMM yyyy", Format.German) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)@(p.Category is { } c ? " · " + c : "")
-                            </MudText>
-                            @if (p.Increased)
-                            {
-                                <MudText Typo="Typo.caption" Color="Color.Warning">Teurer geworden: vorher @Format.Money(p.PreviousAmount!.Value)</MudText>
-                            }
-                        </div>
-                        <div class="fm-transaction-side">
-                            <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(p.LastAmount)</MudText>
-                            @if (p.Interval != Interval.Monthly)
-                            {
-                                <MudText Typo="Typo.caption" Class="fm-category">@Format.Money(p.MonthlyCost) / Monat</MudText>
-                            }
-                        </div>
+                        <a class="fm-transaction" href="@($"recurring/{p.LinkId}")">
+                            <SubscriptionIcon Payment="p" />
+                            <div class="fm-transaction-text">
+                                <MudText Typo="Typo.body1" Class="fm-ellipsis">@p.ShownTitle</MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary fm-ellipsis">
+                                    @(p.Title is null || p.Title == p.Label ? "" : p.Label + " · ")@Format.Interval(p.Interval) · zuletzt @p.LastDate.ToString("d. MMM yyyy", Format.German) · nächste etwa @p.NextDate.ToString("d. MMM", Format.German)@(p.Category is { } c ? " · " + c : "")
+                                </MudText>
+                                @if (p.Increased)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Warning">Teurer geworden: vorher @Format.Money(p.PreviousAmount!.Value)</MudText>
+                                }
+                            </div>
+                            <div class="fm-transaction-side">
+                                <MudText Typo="Typo.body1" Class="fm-amount">@Format.Money(p.LastAmount)</MudText>
+                                @if (p.Interval != Interval.Monthly)
+                                {
+                                    <MudText Typo="Typo.caption" Class="fm-category">@Format.Money(p.MonthlyCost) / Monat</MudText>
+                                }
+                            </div>
+                        </a>
                         <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"{p.ShownTitle} umbenennen")"
                                        OnClick="() => Rename(p)" />
                     </div>
